@@ -1,6 +1,6 @@
 # DEEBOT Boundary Editor
 
-**Version 0.2.0-alpha.1 — experimental cleaning-map preview**
+**Version 0.2.0-alpha.2 — experimental cleaning-map preview**
 
 A local Home Assistant integration and interactive dashboard card for virtual boundaries, room cleaning and custom rectangle cleaning on an Ecovacs DEEBOT 900 using Bumper. The native Ecovacs integration remains unchanged.
 
@@ -22,7 +22,7 @@ The first end-to-end desktop test on a physical DEEBOT 900 confirmed installatio
 3. Download the integration from the available default branch/version. Restart Home Assistant Core.
 4. Go to Settings → Devices & services → Add integration → **DEEBOT Boundary Editor**. Select the existing locally connected Ecovacs vacuum. The plugin obtains the current local connection details from the installed Ecovacs controller; it does not ask for your Ecovacs password.
 5. In Settings → Dashboards → Resources (enable Advanced mode if necessary), add this JavaScript module:
-   `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.2.0-alpha.1`
+   `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.2.0-alpha.2`
 6. Add a manual dashboard card:
 
 ```yaml
@@ -35,13 +35,17 @@ grid_options:
 
 The card uses the device selected in the integration. No separate frontend download or YAML configuration is required. The initial card controls are in German. After an update, refresh the dashboard/browser; the bundled resource is served without long-lived cache headers.
 
+## Robot controls
+
+The card reports the native HA vacuum state and exposes **Alles reinigen / Pause / Fortsetzen**, **Stopp**, and **Zur Station** in every map mode. These controls use the existing HA vacuum actions, not the editor's XML cleaning command. Full cleaning is distinct from a selected room/rectangle and asks for confirmation; starting is blocked if boundary edits are unsaved. The existing room and rectangle cleaning controls remain separate. Resuming a paused targeted job via the native start action has not yet been verified on this hardware; the card warns before resuming.
+
 ## Targeted cleaning (0.2 preview)
 
 The legacy DEEBOT 900 reports room outlines via XML `GetMapSet` / `PullM` with type `sa`, distinct from the virtual boundary set (`vw`). Two hardware-tested cleaning commands use `Clean` with `type="SpotArea"`: `mid` for one room and `p` for a custom rectangle. The robot's `GetCleanState` response is checked after starting.
 
 Select **Räume** to load and color the existing room polygons, then choose one and confirm **Reinigen**. Select **Rechteck** to draw a temporary green cleaning rectangle and confirm **Reinigen**. Cleaning does not write or remove virtual boundaries. Only a docked robot can be started from this card; the existing boundary revision and, for room cleaning, the room revision are checked first. If a start is uncertain, observe the robot and do not retry blindly. **Zur Station** uses the native HA return action.
 
-The direct XML commands were tested on the physical DEEBOT 900, including return to dock. The new packaged UI and HA WebSocket integration still need real-HA validation. This preview supports exactly one room or rectangle and one cleaning pass. Named persistent areas, automation actions, multiple room selection, additional passes, and map zoom remain future work.
+The direct XML commands were tested on the physical DEEBOT 900, including return to dock. The first preview's packaged UI has now been tested on HA: room polygons rendered, room and rectangle commands worked, and a remote room was reached where accessible. The new common robot control panel in alpha.2 still needs real-HA validation. This preview supports exactly one room or rectangle and one cleaning pass. Named persistent areas, automation actions, multiple room selection, additional passes, and map zoom remain future work.
 
 ## Usage and safety
 

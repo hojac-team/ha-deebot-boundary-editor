@@ -1,4 +1,4 @@
-/* DEEBOT boundary editor v0.2.0-alpha.1 – no external browser dependencies */
+/* DEEBOT boundary editor v0.2.0-alpha.2 – no external browser dependencies */
 const NS = "http://www.w3.org/2000/svg";
 const DOMAIN = "deebot_boundary_editor";
 const clone = x => JSON.parse(JSON.stringify(x));
@@ -44,6 +44,17 @@ const polygonArea = c => {
   for(let i=0;i<c.length;i+=2){const j=(i+2)%c.length;a+=c[i]*c[j+1]-c[j]*c[i+1];}
   return Math.abs(a)/2e6;
 };
+const robotStates={
+  docked:"Angedockt",cleaning:"Reinigt",paused:"Pausiert",returning:"Rückkehr zur Ladestation",
+  idle:"Bereit",error:"Fehler",unavailable:"Nicht verfügbar",unknown:"Unbekannt"
+};
+const robotControls = state => ({
+  primary: state==="cleaning"?"pause":(["docked","idle","paused"].includes(state)?"start":null),
+  primaryLabel:state==="cleaning"?"Pause":state==="paused"?"Fortsetzen":"Alles reinigen",
+  primaryIcon:state==="cleaning"?"mdi:pause":"mdi:play",
+  stop:["cleaning","paused","returning"].includes(state),
+  dock:["cleaning","paused","idle","error"].includes(state)
+});
 const roomColors=["#4ca5ed","#38bca8","#a990ea","#e8b857","#77c184","#ea9676","#63c9db","#d699db"];
 const rectangle = c => c.length===8 && new Set(c.filter((_,i)=>!(i%2))).size===2 && new Set(c.filter((_,i)=>i%2)).size===2;
 
@@ -55,7 +66,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     this.mode="select"; this.busy=false; this.valid=false;
     this.tab="boundaries";this.roomsData=null;this.roomSelected=null;this.area=null;this.startPending=false;
     this.revision=null; this.drag=null; this.rotation=null;
-    this.serial=0; this.epoch=0;
+    this.serial=0; this.epoch=0;this.robotPending=false;this.robotRequestState=null;this.robotSequence=0;
   }
   setConfig(config) {
     this.config=config;
@@ -67,6 +78,9 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     this._hass=hass;
     if (!this.config || !this.$) return;
     if(this.startPending&&!this.docked)this.startPending=false;
+    if(this.robotPending&&this.vacuumState!==this.robotRequestState){
+      this.robotPending=false;clearTimeout(this.robotTimer);
+    }
     this.controls();
     if (!this.isConnected) return;
     if (!this.started) { this.started=true; this.load(); return; }
@@ -82,12 +96,13 @@ class DeebotBoundaryEditorCard extends HTMLElement {
   connectedCallback() {
     if(this._hass && this.config && !this.started) {this.started=true;this.load();}
   }
-  disconnectedCallback() {clearTimeout(this.timer);clearTimeout(this.startTimer);this.startPending=false;}
+  disconnectedCallback() {clearTimeout(this.timer);clearTimeout(this.startTimer);clearTimeout(this.robotTimer);this.startPending=false;this.robotPending=false;}
   static getStubConfig(){return {title:"DEEBOT – Reinigung & Karte"};}
   getCardSize(){return 10;}
   getGridOptions(){return {columns:12,rows:"auto",min_columns:6,min_rows:6};}
   get dirty(){return JSON.stringify(this.rows.map(r=>r.coords))!==JSON.stringify(this.original.map(r=>r.coords));}
-  get docked(){return this._hass?.states[this.vacuumEntity || this.config?.vacuum_entity]?.state==="docked";}
+  get vacuumState(){return this._hass?.states[this.vacuumEntity || this.config?.vacuum_entity]?.state||"unknown";}
+  get docked(){return this.vacuumState==="docked";}
   build(){
     this.shadowRoot.innerHTML=`
       <style>
@@ -96,6 +111,16 @@ class DeebotBoundaryEditorCard extends HTMLElement {
       header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
       h2{font-size:18px;font-weight:600;margin:0}
       .meta{font-size:12px;color:var(--secondary-text-color);white-space:nowrap}
+      .robot{border:1px solid var(--divider-color,#444);border-radius:11px;padding:12px;margin-bottom:12px}
+      .robot-state{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin-bottom:10px}
+      .robot-state ha-icon{--mdc-icon-size:22px;color:var(--secondary-text-color)}
+      .robot-state.running ha-icon{color:var(--primary-color,#03a9f4)}
+      .robot-state.failed ha-icon{color:var(--error-color,#f44336)}
+      .robot-buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+      .robot-buttons button{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px;padding:7px 3px;min-height:54px;font-size:11px;line-height:1.2}
+      .robot-buttons ha-icon{--mdc-icon-size:22px}
+      .robot-feedback{font-size:12px;color:var(--secondary-text-color);margin-top:8px;line-height:1.4;overflow-wrap:anywhere}
+      .robot-feedback.error{color:var(--error-color,#f44336)}
       .tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;padding:4px;background:var(--secondary-background-color,#252525);border-radius:11px;margin-bottom:12px}
       .tabs button{border:0;background:transparent;padding:7px 4px;line-height:1.2;min-height:44px}
       .tabs button.active{background:var(--card-background-color,#171717);box-shadow:0 1px 5px #0003;color:var(--primary-color,#03a9f4);font-weight:600;outline:1px solid var(--divider-color,#444)}
@@ -123,6 +148,15 @@ class DeebotBoundaryEditorCard extends HTMLElement {
       </style>
       <ha-card>
         <header><h2 id="title"></h2><span class="meta" id="count"></span></header>
+        <div class="robot" role="group" aria-label="Robotersteuerung">
+          <div class="robot-state" id="robotStatus"><ha-icon icon="mdi:robot-vacuum"></ha-icon><span id="robotState">Unbekannt</span></div>
+          <div class="robot-buttons">
+            <button id="run" title="Gesamtreinigung starten"><ha-icon id="runIcon" icon="mdi:play"></ha-icon><span id="runLabel">Alles reinigen</span></button>
+            <button id="stop" title="Reinigung stoppen"><ha-icon icon="mdi:stop"></ha-icon><span>Stopp</span></button>
+            <button id="dock" title="Zur Ladestation zurückkehren"><ha-icon icon="mdi:home-import-outline"></ha-icon><span>Zur Station</span></button>
+          </div>
+          <div id="robotFeedback" class="robot-feedback" role="status" hidden></div>
+        </div>
         <div class="tabs" role="group" aria-label="Kartenmodus">
           <button id="boundariesTab">Sperrflächen</button>
           <button id="roomsTab">Räume</button>
@@ -130,7 +164,6 @@ class DeebotBoundaryEditorCard extends HTMLElement {
         </div>
         <div class="toolbar" id="common">
           <button id="refresh">↻ Aktualisieren</button>
-          <button id="dock" hidden>Zur Station</button>
         </div>
         <div class="toolbar" id="editTools">
           <button id="select">Auswählen</button>
@@ -153,13 +186,15 @@ class DeebotBoundaryEditorCard extends HTMLElement {
         </svg></div>
         <div class="info"><span id="status" role="status">Lade Karte …</span><span id="selection"></span></div>
       </ha-card>`;
-    this.$=Object.fromEntries(["title","count","refresh","select","draw","delete","discard","save","map","background","measure","zones","rooms","target","status","selection","boundariesTab","roomsTab","areaTab","editTools","cleanTools","cleanDetail","clearTarget","clean","dock"].map(id=>[id,this.shadowRoot.getElementById(id)]));
+    this.$=Object.fromEntries(["title","count","refresh","select","draw","delete","discard","save","map","background","measure","zones","rooms","target","status","selection","boundariesTab","roomsTab","areaTab","editTools","cleanTools","cleanDetail","clearTarget","clean","dock","run","stop","runIcon","runLabel","robotStatus","robotState","robotFeedback"].map(id=>[id,this.shadowRoot.getElementById(id)]));
     this.$.boundariesTab.onclick=()=>this.switchTab("boundaries");
     this.$.roomsTab.onclick=()=>this.switchTab("rooms");
     this.$.areaTab.onclick=()=>this.switchTab("area");
     this.$.clearTarget.onclick=()=>{this.area=null;this.roomSelected=null;this.drawZones();this.controls();};
     this.$.clean.onclick=()=>this.startClean();
-    this.$.dock.onclick=()=>this.returnToDock();
+    this.$.run.onclick=()=>this.robotAction(robotControls(this.vacuumState).primary);
+    this.$.stop.onclick=()=>this.robotAction("stop");
+    this.$.dock.onclick=()=>this.robotAction("return_to_base");
     this.$.refresh.onclick=()=>{if(!this.dirty||confirm("Lokale Änderungen verwerfen und neu laden?"))this.load();};
     this.$.select.onclick=()=>{this.mode="select";this.controls();this.message("Sperrfläche antippen und ziehen. Ecken zum Ändern der Größe ziehen.");};
     this.$.draw.onclick=()=>{this.mode="draw";this.selected=null;this.drawZones();this.controls();this.message("Rechteck auf der Karte aufziehen.");};
@@ -184,12 +219,21 @@ class DeebotBoundaryEditorCard extends HTMLElement {
       this.$[t+"Tab"].setAttribute("aria-pressed",String(this.tab===t));
       this.$[t+"Tab"].disabled=this.busy||!!this.drag;
     }
-    const vacuumState=this._hass?.states[this.vacuumEntity]?.state;
-    this.$.dock.hidden=editing||!["cleaning","paused","idle","returning"].includes(vacuumState);
-    this.$.dock.disabled=this.busy||vacuumState==="returning";
+    const vacuumState=this.vacuumState;
+    const rc=robotControls(vacuumState);
+    this.$.robotState.textContent=robotStates[vacuumState]||vacuumState;
+    this.$.robotStatus.classList.toggle("running",["cleaning","returning"].includes(vacuumState));
+    this.$.robotStatus.classList.toggle("failed",vacuumState==="error"||vacuumState==="unavailable");
+    this.$.runIcon.setAttribute("icon",rc.primaryIcon);
+    this.$.runLabel.textContent=rc.primaryLabel;
+    this.$.run.title=rc.primaryLabel;
+    const startBlocked=this.busy||this.dirty||!!this.drag||this.startPending;
+    this.$.run.disabled=!this.vacuumEntity||this.robotPending||!rc.primary||(rc.primary==="start"&&startBlocked);
+    this.$.stop.disabled=!this.vacuumEntity||this.robotPending||!rc.stop;
+    this.$.dock.disabled=!this.vacuumEntity||this.robotPending||!rc.dock;
     const room=this.roomsData?.rooms?.[this.roomSelected];
     const target=this.tab==="rooms"?room:this.area;
-    this.$.clean.disabled=editing||!enabled||!this.docked||this.dirty||!!this.drag||!target||this.startPending;
+    this.$.clean.disabled=editing||!enabled||!this.docked||this.dirty||!!this.drag||!target||this.startPending||this.robotPending;
     this.$.clearTarget.disabled=this.busy||!!this.drag||!target;
     const fmt=n=>n.toLocaleString("de-DE",{maximumFractionDigits:2});
     const area=this.area&&Math.abs((this.area[2]-this.area[0])*(this.area[3]-this.area[1]))/1e6;
@@ -198,7 +242,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     this.$.select.disabled=this.$.draw.disabled=!enabled;
     this.$.delete.disabled=!enabled||!this.selected||this.rows.length<=1;
     this.$.discard.disabled=this.busy||!this.dirty;
-    this.$.save.disabled=!enabled||!this.dirty||!this.docked||this.drag!==null;
+    this.$.save.disabled=!enabled||!this.dirty||!this.docked||this.drag!==null||this.startPending||this.robotPending;
     this.$.select.classList.toggle("active",this.mode==="select");
     this.$.draw.classList.toggle("active",this.mode==="draw");
     this.$.map.classList.toggle("drawing",(this.tab==="area"||(editing&&this.mode==="draw"))&&enabled);
@@ -225,7 +269,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     finally{this.busy=false;this.controls();}
   }
   async startClean(){
-    if(!this.valid||!this.docked||this.busy||this.dirty||this.drag||this.startPending||this.tab==="boundaries")return;
+    if(!this.valid||!this.docked||this.busy||this.dirty||this.drag||this.startPending||this.robotPending||this.tab==="boundaries")return;
     const isRoom=this.tab==="rooms";
     const label=isRoom?"Raum "+this.roomSelected:"eingezeichnetes Rechteck";
     const extra=isRoom?{room_id:this.roomSelected,room_revision:this.roomsData?.revision}:{rectangle:this.area};
@@ -243,10 +287,43 @@ class DeebotBoundaryEditorCard extends HTMLElement {
       if(this.isConnected&&!this.dirty)this.refreshImage();
     }
   }
-  async returnToDock(){
-    if(!this.vacuumEntity||this.busy)return;
-    try{await this._hass.callService("vacuum","return_to_base",{entity_id:this.vacuumEntity});this.message("Rückkehr zur Station angefordert.");}
-    catch(e){this.message(e.message||"Rückkehr konnte nicht angefordert werden.","error");}
+  robotMessage(text,error=false){
+    if(!this.$)return;
+    this.$.robotFeedback.hidden=!text;
+    this.$.robotFeedback.textContent=text;
+    this.$.robotFeedback.classList.toggle("error",error);
+  }
+  async robotAction(service){
+    if(!this.vacuumEntity||this.robotPending||!service)return;
+    const state=this.vacuumState,rc=robotControls(state);
+    if(service==="start"){
+      if(rc.primary!=="start"||this.busy||this.dirty||this.drag||this.startPending)return;
+      const question=state==="paused"?"Reinigung über Home Assistant fortsetzen? Bei diesem DEEBOT könnte der native Startbefehl stattdessen eine Gesamtreinigung starten.":"Gesamtreinigung starten? Eine ausgewählte Raum- oder Rechteckfläche bleibt hierbei unberücksichtigt.";
+      if(!confirm(question))return;
+    }else if(service==="pause"){
+      if(rc.primary!=="pause")return;
+    }else if(service==="stop"){
+      if(!rc.stop)return;
+    }else if(service==="return_to_base"){
+      if(!rc.dock)return;
+    }else return;
+    const requestId=++this.robotSequence;
+    clearTimeout(this.robotTimer);this.robotPending=true;this.robotRequestState=state;this.controls();
+    this.robotMessage("Befehl wird an Home Assistant gesendet …");
+    try{
+      await this._hass.callService("vacuum",service,{entity_id:this.vacuumEntity});
+      if(requestId!==this.robotSequence)return;
+      if(service==="start"&&state!=="paused"){this.roomSelected=null;this.area=null;this.drawZones();}
+      const messages={start:"Reinigungsstart angefordert.",pause:"Pause angefordert.",stop:"Stopp angefordert.",return_to_base:"Rückkehr zur Station angefordert."};
+      this.robotMessage(messages[service]);
+    }catch(e){if(requestId===this.robotSequence)this.robotMessage(e.message||"Roboterbefehl fehlgeschlagen.",true);}
+    finally{
+      if(requestId!==this.robotSequence)return;
+      clearTimeout(this.robotTimer);
+      if(this.vacuumState!==state)this.robotPending=false;
+      this.robotTimer=setTimeout(()=>{this.robotPending=false;this.controls();},8000);
+      this.controls();
+    }
   }
   ws(type,extra={}){return this._hass.callWS({type:DOMAIN+"/"+type,...extra});}
   async load(){
@@ -445,7 +522,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     this.changed();
   }
   async save(){
-    if(!this.valid||!this.dirty||!this.docked||this.busy||this.drag)return;
+    if(!this.valid||!this.dirty||!this.docked||this.busy||this.drag||this.startPending||this.robotPending)return;
     if(!confirm("Alle "+this.rows.length+" dargestellten Sperrflächen an den DEEBOT übertragen? Die IDs werden neu vergeben. Vorher wird eine Sicherung erstellt."))return;
     this.busy=true;this.epoch++;this.controls();this.message("Sichere aktuelle Liste, schreibe und prüfe Rückantwort …");
     try{

@@ -4,7 +4,7 @@ let accept=true;
 const context={HTMLElement:class{attachShadow(){}},customElements:{get(){return false},define(){}},window:{},
   confirm:()=>accept,clearTimeout(){},setTimeout(){return 1}};
 vm.createContext(context);
-vm.runInContext(js+"\nthis.Card=DeebotBoundaryEditorCard",context);
+vm.runInContext(js+"\nthis.Card=DeebotBoundaryEditorCard;this.robotControls=robotControls",context);
 const plain=x=>JSON.parse(JSON.stringify(x));
 (async()=>{
   const card=new context.Card();
@@ -36,5 +36,24 @@ const plain=x=>JSON.parse(JSON.stringify(x));
   card.rows=[{key:"1",coords:[0,0,1000,1000]}];
   await card.switchTab("rooms");assert.equal(card.tab,"boundaries"); // unsaved boundary draft
   assert.equal(calls.length,3);
-  console.log("PASS: mock frontend mode switching, target confirmation, pending/docked and boundary-draft guards");
+  const native=[];
+  card._hass.callService=async(...args)=>native.push(plain(args));
+  const state=s=>{card._hass.states["vacuum.test"].state=s;card.robotPending=false;card.startPending=false;};
+  const action=s=>["vacuum",s,{entity_id:"vacuum.test"}];
+  state("docked");await card.robotAction("start");assert.equal(native.length,0); // draft
+  card.rows=[];accept=false;await card.robotAction("start");assert.equal(native.length,0);
+  accept=true;await card.robotAction("start");assert.deepEqual(native,[action("start")]);
+  await card.robotAction("start");assert.equal(native.length,1); // pending
+  state("cleaning");await card.robotAction("start");assert.equal(native.length,1);
+  await card.robotAction("pause");assert.deepEqual(native[1],action("pause"));
+  state("paused");await card.robotAction("start");assert.deepEqual(native[2],action("start"));
+  state("cleaning");await card.robotAction("stop");assert.deepEqual(native[3],action("stop"));
+  state("idle");await card.robotAction("return_to_base");assert.deepEqual(native[4],action("return_to_base"));
+  state("returning");await card.robotAction("return_to_base");assert.equal(native.length,5);
+  state("unavailable");await card.robotAction("start");await card.robotAction("stop");await card.robotAction("return_to_base");
+  assert.equal(native.length,5);
+  assert.equal(context.robotControls("cleaning").primary,"pause");
+  assert.equal(context.robotControls("paused").primaryLabel,"Fortsetzen");
+  assert.equal(context.robotControls("docked").dock,false);
+  console.log("PASS: mock frontend mode switching, target confirmation, robot controls, pending/docked and boundary-draft guards");
 })().catch(e=>{console.error(e);process.exit(1)});

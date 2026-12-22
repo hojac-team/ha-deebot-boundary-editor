@@ -11,7 +11,9 @@
 - [x] Legacy room set (`sa`) and room polygon readout hardware verified.
 - [x] Legacy `SpotArea` cleaning with room ID and custom rectangle hardware verified.
 - [x] Preview: separate boundary, room selection, and rectangle modes; confirmation and target readback.
-- [ ] Validate the new packaged UI on HA (desktop and touch).
+- [x] Validate the first packaged preview on HA (room readout, selected room and rectangle cleaning).
+- [x] Common native vacuum controls in all map modes (alpha.2; live test pending).
+- [ ] Validate native controls, targeted pause/resume and touch interactions.
 - [ ] Named persistent areas and actions for automation; multi-room selection and multiple passes after hardware validation.
 - [ ] Zoom, pan and full-screen editor.
 

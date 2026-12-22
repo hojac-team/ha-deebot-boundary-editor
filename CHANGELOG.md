@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0-alpha.2 – integrated vacuum controls
+
+- Live vacuum state and native start/pause, stop and return-to-dock controls in every map mode.
+- Separate and confirmed full-clean start; keep targeted room and rectangle cleaning independent.
+- Prevent a full-clean start while boundary edits are unsaved or a targeted start is pending.
+- Mock frontend tests; real-HA validation of the new controls and targeted resume still pending.
+- Document successful alpha.1 hardware use (selected room and rectangle cleaning; no-go zones can limit accessibility).
+
+
 ## 0.2.0-alpha.1 – interactive cleaning map preview
 
 - Read legacy XML room set `sa` and room polygons independently of virtual boundaries.
