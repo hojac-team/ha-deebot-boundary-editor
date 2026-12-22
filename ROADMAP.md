@@ -15,7 +15,8 @@
 - [x] Common native vacuum controls in all map modes (alpha.2; live test pending).
 - [ ] Validate native controls, targeted pause/resume and touch interactions.
 - [x] Companion HA vacuum exposing legacy room segments, native area mapping and single-room `vacuum.clean_area` actions (alpha.3, mock-tested).
-- [ ] Validate native HA area assignment and room cleaning on hardware, including map-refinement behavior.
+- [x] Role-aware dashboard with HA read/control permissions and administrator-only boundary writes (alpha.4, mock-tested).
+- [ ] Validate ordinary-user tablet access, native HA area assignment and room cleaning on hardware, including map-refinement behavior.
 - [ ] Named persistent rectangle presets; multi-room selection and multiple passes after hardware validation.
 - [ ] Read native robot scheduling and do-not-disturb settings before implementing HA-managed schedules.
 - [ ] Weekday/time schedules for full cleaning and mapped rooms; separate quiet-time start restrictions, optional manual override, and explicit handling of existing robot-side schedules.

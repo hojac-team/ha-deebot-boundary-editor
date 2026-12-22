@@ -10,11 +10,17 @@ const plain=x=>JSON.parse(JSON.stringify(x));
 (async()=>{
   const card=new context.Card();
   const calls=[];
+  const admin={read:true,control:true,edit_boundaries:true};
+  const normal={read:true,control:true,edit_boundaries:false};
+  const viewer={read:true,control:false,edit_boundaries:false};
+  let permissions=admin;
+  assert.equal(card.canEdit,false); // fail closed until backend authorizes
+  card.permissions=admin;
   card.valid=true;card.mapId="1";card.revision="wall-rev";card.vacuumEntity="vacuum.test";
   card._hass={states:{"vacuum.test":{state:"docked"}},callWS:async d=>{
     calls.push(plain(d));
-    if(d.type.endsWith("/rooms"))return {map_id:"2",revision:"room-rev",rooms:{"0":[0,0,1000,0,1000,1000,0,1000]},room_names:{"0":"Testküche"}};
-    if(d.type.endsWith("/clean"))return {verified:true,warning:null};
+    if(d.type.endsWith("/rooms"))return {map_id:"2",revision:"room-rev",rooms:{"0":[0,0,1000,0,1000,1000,0,1000]},room_names:{"0":"Testküche"},permissions,segments_entity:"vacuum.rooms"};
+    if(d.type.endsWith("/clean"))return {verified:true,warning:null,permissions,segments_entity:"vacuum.rooms"};
     throw Error("Unexpected request");
   }};
   card.drawZones=()=>{};card.controls=()=>{};card.message=()=>{};
@@ -63,6 +69,40 @@ const plain=x=>JSON.parse(JSON.stringify(x));
   assert.deepEqual(events,[{type:"hass-more-info",detail:{entityId:"vacuum.rooms"},bubbles:true,composed:true}]);
   card.rows=[{key:"1",coords:[0,0,1000,1000]}];
   card.openDetails();assert.equal(events.length,1); // no popup with unsaved edits
+  // A normal user can clean, but cannot create or send a boundary edit.
+  permissions=normal;
+  card.applyPermissions({permissions,segments_entity:"vacuum.rooms"});
+  assert.equal(card.dirty,false);
+  assert.equal(card.canEdit,false);
+  state("docked");card.tab="boundaries";card.mode="draw";
+  card.down({button:0});assert.equal(card.drag,null);
+  card.rows=[{key:"1",coords:[0,0,1000,1000]}];
+  await card.save();assert.equal(calls.length,3);
+  card.rows=[];await card.switchTab("rooms");card.roomSelected="0";
+  await card.startClean();assert.equal(calls.at(-1).room_id,"0");
+  state("docked");await card.switchTab("area");card.area=[0,500,500,0];
+  await card.startClean();assert.deepEqual(calls.at(-1).rectangle,[0,500,500,0]);
+  // Read-only user has no cleaning or native robot controls.
+  permissions=viewer;card.applyPermissions({permissions});
+  state("docked");const n=calls.length;
+  await card.switchTab("area");assert.equal(card.tab,"boundaries");
+  await card.robotAction("start");assert.equal(native.length,5);
+  await card.startClean();assert.equal(calls.length,n);
+  // Exercise actual controls() visibility/disabled flags with synthetic nodes.
+  const base=()=>({classList:{toggle(){}},setAttribute(){},hidden:false,disabled:false,textContent:""});
+  card.$=new Proxy({}, {get(obj,key){return obj[key]||(obj[key]=base());}});
+  const controls=Object.getPrototypeOf(card).controls.bind(card);
+  card.tab="boundaries";card.permissions=normal;controls();
+  assert.equal(card.$.editTools.hidden,true);
+  assert.equal(card.$.readonlyNote.hidden,false);
+  assert.equal(card.$.run.disabled,false);
+  assert.equal(card.$.areaTab.hidden,false);
+  card.permissions=admin;controls();
+  assert.equal(card.$.editTools.hidden,false);
+  card.permissions=viewer;controls();
+  assert.equal(card.$.run.disabled,true);
+  assert.equal(card.$.areaTab.hidden,true);
+  assert.equal(card.$.editTools.hidden,true);
   assert.equal(context.robotControls("cleaning").primary,"pause");
   assert.equal(context.robotControls("paused").primaryLabel,"Fortsetzen");
   assert.equal(context.robotControls("docked").dock,false);

@@ -1,4 +1,4 @@
-# DEEBOT Sperrflächeneditor – Version 0.2.0-alpha.3
+# DEEBOT Sperrflächeneditor – Version 0.2.0-alpha.4
 
 Diese Erweiterung dient zur lokalen Bearbeitung von Sperrflächen des DEEBOT 900 (Modell-ID `ls1ok3`) über Bumper und die native Ecovacs-Integration in Home Assistant. Sie verändert weder Bumper noch die offizielle Integration.
 
@@ -8,7 +8,7 @@ Diese Erweiterung dient zur lokalen Bearbeitung von Sperrflächen des DEEBOT 900
 2. `https://github.com/hojac-team/ha-deebot-boundary-editor` mit Kategorie **Integration** hinzufügen.
 3. Integration herunterladen und HA-Core neu starten.
 4. Einstellungen → Geräte & Dienste → Integration hinzufügen → **DEEBOT Boundary Editor**. Den vorhandenen Ecovacs-Sauger auswählen. Voraussetzung ist eine funktionierende lokal konfigurierte Ecovacs-Integration (HTTP-REST-Adresse von Bumper), eine aktivierte Kartenentität und Modell `ls1ok3`. Gerätespezifische Zugangsdaten müssen nicht erneut eingegeben werden.
-5. Einstellungen → Dashboards → Ressourcen → Ressource hinzufügen (ggf. erweiterten Modus im Benutzerprofil aktivieren). URL: `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.2.0-alpha.3`, Typ: JavaScript-Modul.
+5. Einstellungen → Dashboards → Ressourcen → Ressource hinzufügen (ggf. erweiterten Modus im Benutzerprofil aktivieren). URL: `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.2.0-alpha.4`, Typ: JavaScript-Modul.
 6. Im gewünschten Dashboard eine manuelle Karte hinzufügen:
 
 ```yaml
@@ -31,7 +31,20 @@ Der Roboter muss angedockt sein. Vor dem Start werden Karten- und Sperrflächenr
 
 Die XML-Befehle wurden am DEEBOT 900 inklusive Rückkehr zur Station praktisch getestet. Die erste Paketversion mit grafischer Bedienung wurde im laufenden HA getestet. Die allgemeinen Steuerungsschaltflächen und die neue HA-Raumentität in alpha.3 müssen noch im laufenden HA geprüft werden. Zunächst werden je ein Raum oder Rechteck und ein Durchgang unterstützt. Gespeicherte Rechteckflächen, mehrere Räume, weitere Durchgänge, Zeitpläne und Zoom folgen erst nach Prüfung.
 
-## Native HA-Raumzuordnung (alpha.3)
+## Benutzerberechtigungen (alpha.4)
+
+| Funktion | Normale Benutzer* | Administratoren* |
+| --- | --- | --- |
+| Karte und Raumumrisse anzeigen | Ja | Ja |
+| Gesamtreinigung, Raum und Rechteck reinigen | Ja | Ja |
+| Roboter steuern | Ja | Ja |
+| Sperrflächen ändern | Nein | Ja |
+| Native HA-Raumzuordnung konfigurieren | Nein | Ja |
+
+*Jeweils bei entsprechender HA-Entitätsberechtigung. Zum Anzeigen müssen die native Staubsaugerentität und die Kartenbildentität lesbar sein. Zur Reinigung ist zusätzlich die Steuerungsberechtigung für den nativen Sauger nötig. Wer nur Leserechte hat, sieht die Karte und Räume, aber kann keine Reinigung starten. Für den Detaildialog sind zusätzlich Rechte für die neue Raumentität erforderlich. Die Bearbeitungswerkzeuge sind bei Nicht-Administratoren ausgeblendet. Der Server prüft jeden WebSocket-Aufruf separat und blockiert direkte unberechtigte Schreibversuche. Die Regelung gilt für diese Integration; separat angebotene Aktionen anderer Integrationen werden dadurch nicht eingeschränkt.
+
+
+## Native HA-Raumzuordnung (ab alpha.3)
 
 Die Integration legt zusätzlich die Staubsaugerentität **DEEBOT Raumreinigung** an. Sie liest dieselben Räume wie der Karteneditor, spiegelt den Zustand der nativen Ecovacs-Entität und leitet unterstützte normale Befehle (Start, Pause, Stopp, Station, Robotersuche und Saugstärke) an diese weiter. Die Originalintegration bleibt unverändert. Gezieltes Fortsetzen ist noch nicht geprüft; die neue Entität verweigert daher den generischen Start bei pausiertem Auftrag.
 
@@ -71,6 +84,6 @@ Der erste Praxistest an einem DEEBOT 900 bestätigt die HACS-Installation, Gerä
 
 Die veränderte Sperrfläche wurde im Praxistest auch auf der nativen Ecovacs-Karte angezeigt. Ob die automatische Aktualisierung ohne Neuladen zuverlässig funktioniert, ist noch nicht ausdrücklich bestätigt. Wenn das Kartenbild nicht synchron ist, Ecovacs neu laden und im Editor aktualisieren.
 
-Der Karteneditor ist HA-Administratoren vorbehalten. Die neue Raumentität folgt den HA-Entitätsberechtigungen und verlangt auch die Berechtigung für das Originalgerät. Voraussetzung ist ein per Bumper selbstgehostetes unterstütztes Gerät und mindestens eine vorhandene Sperrfläche; keine Cloud- oder JSON-Modelle.
+Die Karte prüft die HA-Entitätsberechtigungen bei jedem Aufruf. Die neue Raumentität verlangt auch die Steuerungsberechtigung für das Originalgerät. Voraussetzung ist ein per Bumper selbstgehostetes unterstütztes Gerät und mindestens eine vorhandene Sperrfläche; keine Cloud- oder JSON-Modelle.
 
 [Englische Dokumentation](README.md) · [Entwicklungsplanung](ROADMAP.md)

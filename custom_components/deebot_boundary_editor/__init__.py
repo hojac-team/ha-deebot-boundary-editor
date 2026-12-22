@@ -22,6 +22,7 @@ from homeassistant.helpers import area_registry as ar, entity_registry as er
 from .protocol import (coordinates, revision, same_shapes, set_xml, room_polygon, room_segments,
                        clean_xml, clean_matches)
 from .context import DOMAIN, CARD_URL, resolve
+from .access import editor_access
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.VACUUM]
@@ -287,17 +288,31 @@ def active_editor(hass):
     return editor
 
 
-def allowed(connection, msg):
-    if not connection.user.is_admin:
-        connection.send_error(msg["id"], "unauthorized", "Nur HA-Administratoren dürfen diesen Editor verwenden.")
-        return False
-    return True
-
-async def respond(connection, msg, func):
-    if not allowed(connection, msg):
-        return
+async def respond(hass, connection, msg, func, required="read"):
+    """Authorize every WebSocket call before any Bumper I/O."""
     try:
-        connection.send_result(msg["id"], await func())
+        editor = active_editor(hass)
+        access = editor_access(connection.user, editor)
+        if not access[required]:
+            message = {
+                "read": "Keine Leseberechtigung für DEEBOT und Kartenentität.",
+                "control": "Keine Steuerungsberechtigung für diesen DEEBOT.",
+                "edit_boundaries": "Nur HA-Administratoren dürfen Sperrflächen ändern.",
+            }[required]
+            connection.send_error(msg["id"], "unauthorized", message)
+            return
+        data = await func(editor)
+        # Never disclose the companion entity or its mapped names if the user
+        # lacks the corresponding permission. UI flags are advisory only.
+        access = editor_access(connection.user, editor)
+        if not access["read"]:
+            connection.send_error(msg["id"], "unauthorized", "Keine Leseberechtigung für DEEBOT und Kartenentität.")
+            return
+        if "room_names" in data and not access["room_names"]:
+            data["room_names"] = {}
+        data["segments_entity"] = access["segments_entity"]
+        data["permissions"] = {key: access[key] for key in ("read", "control", "edit_boundaries")}
+        connection.send_result(msg["id"], data)
     except Exception as exc:
         if isinstance(exc, (aiohttp.ClientError, asyncio.TimeoutError)):
             connection.send_error(msg["id"], "editor_error", "Local Bumper request failed. Check connectivity.")
@@ -308,16 +323,14 @@ async def respond(connection, msg, func):
 @websocket_api.websocket_command({vol.Required("type"): DOMAIN + "/get"})
 @websocket_api.async_response
 async def ws_get(hass, connection, msg):
-    async def get():
-        return await active_editor(hass).get()
-    await respond(connection, msg, get)
+    await respond(hass, connection, msg, lambda editor: editor.get())
 
 @websocket_api.websocket_command({vol.Required("type"): DOMAIN + "/map"})
 @websocket_api.async_response
 async def ws_map(hass, connection, msg):
-    async def get_svg():
-        return {"svg": await active_editor(hass).svg()}
-    await respond(connection, msg, get_svg)
+    async def get_svg(editor):
+        return {"svg": await editor.svg()}
+    await respond(hass, connection, msg, get_svg)
 
 @websocket_api.websocket_command({
     vol.Required("type"): DOMAIN + "/save",
@@ -327,17 +340,15 @@ async def ws_map(hass, connection, msg):
 })
 @websocket_api.async_response
 async def ws_save(hass, connection, msg):
-    async def save():
-        return await active_editor(hass).save(msg["revision"], msg["map_id"], msg["shapes"])
-    await respond(connection, msg, save)
+    async def save(editor):
+        return await editor.save(msg["revision"], msg["map_id"], msg["shapes"])
+    await respond(hass, connection, msg, save, required="edit_boundaries")
 
 
 @websocket_api.websocket_command({vol.Required("type"): DOMAIN + "/rooms"})
 @websocket_api.async_response
 async def ws_rooms(hass, connection, msg):
-    async def get():
-        return await active_editor(hass).get_rooms()
-    await respond(connection, msg, get)
+    await respond(hass, connection, msg, lambda editor: editor.get_rooms())
 
 
 @websocket_api.websocket_command({
@@ -350,9 +361,9 @@ async def ws_rooms(hass, connection, msg):
 })
 @websocket_api.async_response
 async def ws_clean(hass, connection, msg):
-    async def clean():
-        return await active_editor(hass).clean(
+    async def clean(editor):
+        return await editor.clean(
             msg["revision"], msg["map_id"], room_id=msg.get("room_id"),
             rectangle=msg.get("rectangle"), room_revision=msg.get("room_revision")
         )
-    await respond(connection, msg, clean)
+    await respond(hass, connection, msg, clean, required="control")

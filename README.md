@@ -1,6 +1,6 @@
 # DEEBOT Boundary Editor
 
-**Version 0.2.0-alpha.3 — experimental cleaning-map preview**
+**Version 0.2.0-alpha.4 — experimental cleaning-map preview**
 
 A local Home Assistant integration and interactive dashboard card for virtual boundaries, room cleaning and custom rectangle cleaning on an Ecovacs DEEBOT 900 using Bumper. The native Ecovacs integration remains unchanged.
 
@@ -22,7 +22,7 @@ The first end-to-end desktop test on a physical DEEBOT 900 confirmed installatio
 3. Download the integration from the available default branch/version. Restart Home Assistant Core.
 4. Go to Settings → Devices & services → Add integration → **DEEBOT Boundary Editor**. Select the existing locally connected Ecovacs vacuum. The plugin obtains the current local connection details from the installed Ecovacs controller; it does not ask for your Ecovacs password.
 5. In Settings → Dashboards → Resources (enable Advanced mode if necessary), add this JavaScript module:
-   `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.2.0-alpha.3`
+   `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.2.0-alpha.4`
 6. Add a manual dashboard card:
 
 ```yaml
@@ -47,7 +47,12 @@ Select **Räume** to load and color the existing room polygons, then choose one 
 
 The direct XML commands were tested on the physical DEEBOT 900, including return to dock. The first preview's packaged UI has now been tested on HA: room polygons rendered, room and rectangle commands worked, and a remote room was reached where accessible. The common robot control panel and alpha.3 companion entity still need real-HA validation. This preview supports exactly one room or rectangle and one cleaning pass. Saved custom rectangle presets, multiple room selection, additional passes, schedules and map zoom remain future work.
 
-## Native Home Assistant room mapping (alpha.3)
+## Dashboard permissions (alpha.4)
+
+An ordinary Home Assistant user can view the map and room outlines if both the native vacuum and map image entities are readable. Users with control permission on the native vacuum can start full, single-room and rectangle cleaning and use normal robot controls. Boundary editing is reserved for administrators; the tools are hidden for other users. Read-only users can inspect rooms but cannot start cleaning. The Details popup requires access to the companion vacuum as well. Every local WebSocket request is checked on the server; changing the card or calling the save endpoint manually does not grant permission. The native HA room-mapping configuration remains administrator-only. This only governs this integration, not commands exposed separately by Ecovacs or other integrations.
+
+
+## Native Home Assistant room mapping (from alpha.3)
 
 The editor now creates a separate **DEEBOT Raumreinigung** vacuum entity. It mirrors the state of the existing native Ecovacs vacuum and forwards supported ordinary commands (start, pause, stop, dock, locate and fan speed). It shares the existing local Bumper connection and does not change the native integration or the robot's map. No device reconfiguration is required. Targeted pause/resume is unverified; the companion refuses to resume a paused job via the generic start action.
 
@@ -77,7 +82,7 @@ Scheduled cleaning and quiet-time rules are planned separately; do not assume ro
 - Open the card and compare all boundaries with the official Ecovacs map. No write occurs just by opening the card.
 - Draw a rectangle using **+ Sperrfläche**. Select an existing area to drag it, or drag a corner to resize a rectangle; **Löschen** deletes a draft area and **Verwerfen** discards all local edits.
 - The overlay does not edit the native map image. The original SVG's virtual-wall paths are replaced only in the editor display. If the geometry does not align uniquely with the robot's coordinate data, editing is disabled.
-- Only a HA administrator can call the editor backend. The robot must be docked to save. **Speichern** asks for confirmation, re-reads the existing list, verifies the revision, saves a local backup, sends the new full list, then reads it back.
+- Only HA administrators with control access can save virtual boundaries. The robot must be docked to save. **Speichern** asks for confirmation, re-reads the existing list, verifies the revision, saves a local backup, sends the new full list, then reads it back.
 - On this firmware, `SetM` replaces **all** virtual boundaries and assigns new IDs. IDs must not be used as persistent automation identifiers. The last boundary cannot be deleted in this version because empty-list behavior has not been validated.
 - Only add/move/resize/delete rectangles (and move/delete existing line boundaries) when you can verify the desired positions. Never rely on virtual boundaries alone to prevent falls or injury.
 - If readback differs, do not retry blindly or start a cleaning run. Reload the latest data and inspect the backup. Up to 20 pre-write snapshots are retained in HA's private storage at `.storage/deebot_boundary_editor.backup`. Manual restoration and an export UI are future work.
@@ -86,7 +91,7 @@ Scheduled cleaning and quiet-time rules are planned separately; do not assume ro
 
 ## Development
 
-The component is installed entirely from `custom_components/deebot_boundary_editor/`. The frontend JavaScript has no external dependencies. It is served by Home Assistant and communicates with an authenticated, admin-restricted WebSocket API; the browser never connects directly to Bumper. No external server or cloud service is used by this editor.
+The component is installed entirely from `custom_components/deebot_boundary_editor/`. The frontend JavaScript has no external dependencies. It is served by Home Assistant and communicates with an authenticated WebSocket API enforcing HA entity permissions per request; the browser never connects directly to Bumper. No external server or cloud service is used by this editor.
 
 Run:
 ```sh

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0-alpha.4 – user and administrator permissions
+
+- Normal authorized HA users may view maps, inspect rooms and control cleaning. Read-only users cannot initiate cleaning.
+- Server-side per-request checks require read access to the actual vacuum and map; direct cleaning additionally requires control of the actual vacuum.
+- Boundary changes remain administrator-only; hide editing controls and block pointer edits and direct unauthorized save calls.
+- Only disclose the companion entity and room names as permitted.
+- Includes all alpha.3 native room mapping changes; no separate alpha.3 installation needed. Mock authorization and frontend tests passed; live HA testing pending.
+
 ## 0.2.0-alpha.3 – native HA room mapping
 
 - Companion vacuum entity with native HA segment mapping and single-room `vacuum.clean_area` automation support.

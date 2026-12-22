@@ -12,14 +12,14 @@ const path=require("node:path");
     await page.addScriptTag({path:path.resolve(__dirname,"../custom_components/deebot_boundary_editor/www/deebot-boundary-editor-card.js")});
     await page.evaluate(()=>{
       const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 130"><rect x="5" y="5" width="90" height="120" fill="#b8dafa"/><g class="w"><path class="v" fill="#e33" d="M20 20 L20 40 L44 40 L44 20 Z"/></g></svg>';
-      window.calls=[];
+      window.calls=[];window.permissions={read:true,control:true,edit_boundaries:true};
       window.hassMock={states:{'vacuum.test':{state:"docked"},'image.test':{state:"first"}},
         callWS:async d=>{
           window.calls.push(d);
-          if(d.type.endsWith("/get"))return {map_id:"1",revision:"test-vw",boundaries:{"1":[1000,-1000,1000,-2000,2200,-2000,2200,-1000]},svg,image_entity:"image.test",vacuum_entity:"vacuum.test"};
-          if(d.type.endsWith("/rooms"))return {map_id:"10",revision:"test-sa",rooms:{"0":[250,-250,4500,-250,4500,-3000,250,-3000,250,-250],"1":[250,-3200,4500,-3200,4500,-6000,250,-6000,250,-3200]}};
-          if(d.type.endsWith("/map"))return {svg};
-          if(d.type.endsWith("/clean"))return {verified:true,warning:null};
+          if(d.type.endsWith("/get"))return {map_id:"1",revision:"test-vw",boundaries:{"1":[1000,-1000,1000,-2000,2200,-2000,2200,-1000]},svg,image_entity:"image.test",vacuum_entity:"vacuum.test",permissions:window.permissions};
+          if(d.type.endsWith("/rooms"))return {map_id:"10",revision:"test-sa",rooms:{"0":[250,-250,4500,-250,4500,-3000,250,-3000,250,-250],"1":[250,-3200,4500,-3200,4500,-6000,250,-6000,250,-3200]},permissions:window.permissions};
+          if(d.type.endsWith("/map"))return {svg,permissions:window.permissions};
+          if(d.type.endsWith("/clean"))return {verified:true,warning:null,permissions:window.permissions};
           throw Error("Unexpected call: "+d.type);
         },
         callService:async(...a)=>window.calls.push(a)};
@@ -73,6 +73,21 @@ const path=require("node:path");
     await button("discard").click();
     assert(!await page.evaluate(()=>card.dirty));
     assert.equal(await page.evaluate(()=>calls.filter(x=>x.type?.endsWith("/save")).length),0);
+    // Reload as an ordinary user: the map remains available without editor controls.
+    await page.evaluate(()=>{window.permissions={read:true,control:true,edit_boundaries:false};card.startPending=false;card.robotPending=false;});
+    await button("refresh").click();await page.waitForFunction(()=>card.valid&&!card.busy);
+    assert(await button("editTools").isHidden());
+    assert(await button("readonlyNote").isVisible());
+    assert(await button("areaTab").isVisible());
+    assert(!(await button("run").isDisabled()));
+    await button("roomsTab").click();await page.waitForFunction(()=>card.roomsData&&!card.busy);
+    assert.equal(await page.locator("deebot-boundary-editor-card [data-room]").count(),2);
+    // Now read-only: the map and rooms are visible, but no cleaning controls.
+    await page.evaluate(()=>{window.permissions={read:true,control:false,edit_boundaries:false};});
+    await button("refresh").click();await page.waitForFunction(()=>card.valid&&!card.busy);
+    assert(await button("areaTab").isHidden());
+    assert(await button("clean").isHidden());
+    assert(await button("run").isDisabled());
     assert.deepEqual(errors,[]);
     console.log("PASS: browser modes, room selection, confirmation, area drawing, dock request, dirty edit guard");
   }finally{await browser.close();}
