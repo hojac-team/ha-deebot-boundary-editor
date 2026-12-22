@@ -1,6 +1,6 @@
 # DEEBOT Boundary Editor
 
-**Experimental alpha — 0.1.0-alpha.1**
+**Version 0.1.0 — first experimental release**
 
 A local Home Assistant integration and interactive dashboard card for virtual boundaries on an Ecovacs DEEBOT 900 using Bumper. The native Ecovacs integration remains unchanged.
 
@@ -11,9 +11,9 @@ A local Home Assistant integration and interactive dashboard card for virtual bo
 - Verified protocol: DEEBOT 900 Series, model ID `ls1ok3`, using XML over MQTT with Bumper.
 - Initial target: Home Assistant Core 2026.12.3, Bumper HA app 0.4.2.
 - An already working native Ecovacs integration using a **local HTTP custom REST URL** and an enabled map image is required. Cloud mode and other robots are deliberately unsupported.
-- One configured device is supported in this alpha. At least one existing virtual boundary is needed to validate the SVG coordinate transform.
+- One configured device is supported in this version. At least one existing virtual boundary is needed to validate the SVG coordinate transform.
 
-The device's read/write protocol was tested on a physical DEEBOT 900. This packaged integration, UI setup and dashboard card have not yet been tested end-to-end on Home Assistant. Treat it as experimental and start with read-only checks.
+The first end-to-end desktop test on a physical DEEBOT 900 confirmed installation via a HACS custom repository, device selection, map alignment, creating, moving, resizing and deleting boundaries, and successful save/readback. The native Ecovacs map also displayed the changed boundary. Testing is limited to one installation; this is still experimental and new users should start with read-only checks.
 
 ## HACS installation
 
@@ -22,7 +22,7 @@ The device's read/write protocol was tested on a physical DEEBOT 900. This packa
 3. Download the integration from the available default branch/version. Restart Home Assistant Core.
 4. Go to Settings → Devices & services → Add integration → **DEEBOT Boundary Editor**. Select the existing locally connected Ecovacs vacuum. The plugin obtains the current local connection details from the installed Ecovacs controller; it does not ask for your Ecovacs password.
 5. In Settings → Dashboards → Resources (enable Advanced mode if necessary), add this JavaScript module:
-   `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.1.0-alpha.1`
+   `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.1.0`
 6. Add a manual dashboard card:
 
 ```yaml
@@ -44,7 +44,7 @@ The card uses the device selected in the integration. No separate frontend downl
 - On this firmware, `SetM` replaces **all** virtual boundaries and assigns new IDs. IDs must not be used as persistent automation identifiers. The last boundary cannot be deleted in this version because empty-list behavior has not been validated.
 - Only add/move/resize/delete rectangles (and move/delete existing line boundaries) when you can verify the desired positions. Never rely on virtual boundaries alone to prevent falls or injury.
 - If readback differs, do not retry blindly or start a cleaning run. Reload the latest data and inspect the backup. Up to 20 pre-write snapshots are retained in HA's private storage at `.storage/deebot_boundary_editor.backup`. Manual restoration and an export UI are future work.
-- The editor requests a targeted update from the native Ecovacs library. If the displayed native image is still stale, reload Ecovacs, then use **Aktualisieren**. This targeted refresh is a hypothesis from upstream code, not yet validated on HA.
+- The editor requests a targeted update from the native Ecovacs library. If the displayed native image is still stale, reload Ecovacs, then use **Aktualisieren**. The changed boundary was observed on the native map during the first hardware test; automatic refresh without an integration reload still needs explicit confirmation.
 - The integration uses existing controller internals to obtain local Bumper details and the SVG. Compatibility can change with Home Assistant or the Deebot client. A race with external clients between preflight check and write cannot be completely excluded. Do not edit the map simultaneously elsewhere.
 
 ## Development
@@ -58,7 +58,7 @@ node tests/geometry_test.cjs
 node --check custom_components/deebot_boundary_editor/www/deebot-boundary-editor-card.js
 ```
 
-The test coordinates are synthetic. Python syntax, protocol and coordinate transformation tests passed locally. Browser and real-HA integration tests are pending.
+The test coordinates are synthetic. Python syntax, protocol and coordinate transformation tests passed locally. A desktop browser and real-HA end-to-end test confirmed the core editing workflow. Automated browser tests, touch tests, backup restoration and broader compatibility testing are pending.
 
 ## Technical references
 

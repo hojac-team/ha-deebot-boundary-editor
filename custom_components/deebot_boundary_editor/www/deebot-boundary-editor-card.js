@@ -1,4 +1,4 @@
-/* DEEBOT boundary editor v0.1.0-alpha.1 – no external browser dependencies */
+/* DEEBOT boundary editor v0.1.0 – no external browser dependencies */
 const NS = "http://www.w3.org/2000/svg";
 const DOMAIN = "deebot_boundary_editor";
 const clone = x => JSON.parse(JSON.stringify(x));
