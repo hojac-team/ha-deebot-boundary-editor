@@ -3,6 +3,7 @@ import asyncio
 from datetime import datetime, UTC
 import json
 import logging
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -16,7 +17,8 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 
-from .protocol import coordinates, revision, same_shapes, set_xml
+from .protocol import (coordinates, revision, same_shapes, set_xml, room_polygon,
+                       clean_xml, clean_matches)
 from .context import DOMAIN, CARD_URL, resolve
 
 _LOGGER = logging.getLogger(__name__)
@@ -26,6 +28,7 @@ class Editor:
         self.hass = hass
         self.cfg = cfg
         self.lock = asyncio.Lock()
+        self.last_clean_attempt = None
         self.store = Store(hass, 1, DOMAIN + ".backup", private=True, atomic_writes=True)
         self.session = async_get_clientsession(hass)
     def context(self):
@@ -75,6 +78,62 @@ class Editor:
             boundaries[bid] = coordinates(json.loads(data.attrib["m"]))
         return {"map_id": map_id, "boundaries": boundaries}
 
+    async def read_rooms(self):
+        info = await self.command("GetMapSet", ET.Element("ctl", {"tp": "sa"}))
+        if info.get("tp") != "sa" or not info.get("msid"):
+            raise ValueError("Keine eindeutige Raumliste.")
+        map_id = info.attrib["msid"]
+        ids = [m.attrib["mid"] for m in info.findall("m")]
+        if len(set(ids)) != len(ids) or len(ids) > 100 or any(
+            not i.isascii() or not i.isdecimal() or len(i) > 8 for i in ids
+        ):
+            raise ValueError("Ungültige Raumliste.")
+        rooms = {}
+        for rid in ids:
+            data = await self.command("PullM", ET.Element("ctl", {
+                "mid": rid, "msid": map_id, "tp": "sa", "seq": "0"
+            }))
+            rooms[rid] = room_polygon(data.attrib["m"])
+        return {"map_id": map_id, "rooms": rooms}
+
+    async def get_rooms(self):
+        async with self.lock:
+            data = await self.read_rooms()
+            return {**data, "revision": revision(data)}
+
+    def require_docked(self):
+        state = self.hass.states.get(self.cfg["vacuum_entity"])
+        if not state or state.state != "docked":
+            raise ValueError("Reinigung nur bei angedocktem DEEBOT starten.")
+
+    async def clean(self, expected, map_id, room_id=None, rectangle=None, room_revision=None):
+        async with self.lock:
+            self.require_docked()
+            if self.last_clean_attempt is not None and time.monotonic() - self.last_clean_attempt < 20:
+                raise ValueError("Start bereits versucht. Bitte Roboterstatus prüfen.")
+            xml = clean_xml(room_id=room_id, rectangle=rectangle)
+            before = await self.read()
+            if before["map_id"] != map_id or revision(before) != expected:
+                raise ValueError("Karte oder Sperrflächen wurden zwischenzeitlich geändert. Neu laden.")
+            if room_id is not None:
+                rooms = await self.read_rooms()
+                if revision(rooms) != room_revision or room_id not in rooms["rooms"]:
+                    raise ValueError("Raumkarte geändert. Bitte aktualisieren.")
+            self.require_docked()
+            self.last_clean_attempt = time.monotonic()
+            try:
+                await self.command("Clean", xml)
+            except Exception as err:
+                raise ValueError("Startstatus unklar. Nicht erneut starten; Roboterstatus prüfen.") from err
+            await asyncio.sleep(3)
+            try:
+                state = await self.command("GetCleanState", ET.Element("ctl"))
+                verified = clean_matches(state, xml)
+            except Exception:
+                verified = False
+            return {"verified": verified, "warning": None if verified else
+                    "Start angenommen, Zielmodus nicht eindeutig bestätigt. Roboter beobachten, nicht erneut starten."}
+
     async def svg(self):
         svg = await self.hass.async_add_executor_job(self.device().map.get_svg_map)
         if not svg:
@@ -108,6 +167,8 @@ class Editor:
     async def save(self, expected, map_id, shapes):
         async with self.lock:
             self.device()
+            if self.last_clean_attempt is not None and time.monotonic() - self.last_clean_attempt < 20:
+                raise ValueError("Reinigungsstart gerade versucht. Vor dem Schreiben Roboterstatus prüfen.")
             state = self.hass.states.get(self.cfg["vacuum_entity"])
             if not state or state.state != "docked":
                 raise ValueError("Schreiben nur bei angedocktem DEEBOT erlaubt.")
@@ -152,6 +213,8 @@ async def async_setup(hass: HomeAssistant, config):
     websocket_api.async_register_command(hass, ws_get)
     websocket_api.async_register_command(hass, ws_map)
     websocket_api.async_register_command(hass, ws_save)
+    websocket_api.async_register_command(hass, ws_rooms)
+    websocket_api.async_register_command(hass, ws_clean)
     return True
 
 
@@ -221,3 +284,29 @@ async def ws_save(hass, connection, msg):
     async def save():
         return await active_editor(hass).save(msg["revision"], msg["map_id"], msg["shapes"])
     await respond(connection, msg, save)
+
+
+@websocket_api.websocket_command({vol.Required("type"): DOMAIN + "/rooms"})
+@websocket_api.async_response
+async def ws_rooms(hass, connection, msg):
+    async def get():
+        return await active_editor(hass).get_rooms()
+    await respond(connection, msg, get)
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/clean",
+    vol.Required("revision"): str,
+    vol.Required("map_id"): str,
+    vol.Optional("room_id"): str,
+    vol.Optional("room_revision"): str,
+    vol.Optional("rectangle"): list,
+})
+@websocket_api.async_response
+async def ws_clean(hass, connection, msg):
+    async def clean():
+        return await active_editor(hass).clean(
+            msg["revision"], msg["map_id"], room_id=msg.get("room_id"),
+            rectangle=msg.get("rectangle"), room_revision=msg.get("room_revision")
+        )
+    await respond(connection, msg, clean)

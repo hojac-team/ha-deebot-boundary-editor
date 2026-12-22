@@ -1,8 +1,8 @@
 # DEEBOT Boundary Editor
 
-**Version 0.1.0 — first experimental release**
+**Version 0.2.0-alpha.1 — experimental cleaning-map preview**
 
-A local Home Assistant integration and interactive dashboard card for virtual boundaries on an Ecovacs DEEBOT 900 using Bumper. The native Ecovacs integration remains unchanged.
+A local Home Assistant integration and interactive dashboard card for virtual boundaries, room cleaning and custom rectangle cleaning on an Ecovacs DEEBOT 900 using Bumper. The native Ecovacs integration remains unchanged.
 
 [Deutsche Anleitung](README.de.md) · [Roadmap](ROADMAP.md)
 
@@ -22,7 +22,7 @@ The first end-to-end desktop test on a physical DEEBOT 900 confirmed installatio
 3. Download the integration from the available default branch/version. Restart Home Assistant Core.
 4. Go to Settings → Devices & services → Add integration → **DEEBOT Boundary Editor**. Select the existing locally connected Ecovacs vacuum. The plugin obtains the current local connection details from the installed Ecovacs controller; it does not ask for your Ecovacs password.
 5. In Settings → Dashboards → Resources (enable Advanced mode if necessary), add this JavaScript module:
-   `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.1.0`
+   `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.2.0-alpha.1`
 6. Add a manual dashboard card:
 
 ```yaml
@@ -34,6 +34,14 @@ grid_options:
 ```
 
 The card uses the device selected in the integration. No separate frontend download or YAML configuration is required. The initial card controls are in German. After an update, refresh the dashboard/browser; the bundled resource is served without long-lived cache headers.
+
+## Targeted cleaning (0.2 preview)
+
+The legacy DEEBOT 900 reports room outlines via XML `GetMapSet` / `PullM` with type `sa`, distinct from the virtual boundary set (`vw`). Two hardware-tested cleaning commands use `Clean` with `type="SpotArea"`: `mid` for one room and `p` for a custom rectangle. The robot's `GetCleanState` response is checked after starting.
+
+Select **Räume** to load and color the existing room polygons, then choose one and confirm **Reinigen**. Select **Rechteck** to draw a temporary green cleaning rectangle and confirm **Reinigen**. Cleaning does not write or remove virtual boundaries. Only a docked robot can be started from this card; the existing boundary revision and, for room cleaning, the room revision are checked first. If a start is uncertain, observe the robot and do not retry blindly. **Zur Station** uses the native HA return action.
+
+The direct XML commands were tested on the physical DEEBOT 900, including return to dock. The new packaged UI and HA WebSocket integration still need real-HA validation. This preview supports exactly one room or rectangle and one cleaning pass. Named persistent areas, automation actions, multiple room selection, additional passes, and map zoom remain future work.
 
 ## Usage and safety
 
@@ -54,11 +62,13 @@ The component is installed entirely from `custom_components/deebot_boundary_edit
 Run:
 ```sh
 python tests/test_protocol.py
+python tests/test_editor_clean.py
 node tests/geometry_test.cjs
+node tests/frontend_logic_test.cjs
 node --check custom_components/deebot_boundary_editor/www/deebot-boundary-editor-card.js
 ```
 
-The test coordinates are synthetic. Python syntax, protocol and coordinate transformation tests passed locally. A desktop browser and real-HA end-to-end test confirmed the core editing workflow. Automated browser tests, touch tests, backup restoration and broader compatibility testing are pending.
+The test coordinates are synthetic. Python syntax, protocol and coordinate transformation tests passed locally. A desktop browser and real-HA end-to-end test confirmed the core editing workflow. A Playwright browser test is included for the new modes (`node tests/browser_test.cjs` with Playwright and Chromium installed), but the local Chromium executable was unavailable; end-to-end UI and touch testing of this preview are pending. The separate backend tests use fake device I/O; no real robot is contacted.
 
 ## Technical references
 
@@ -66,6 +76,7 @@ The test coordinates are synthetic. Python syntax, protocol and coordinate trans
 - [DeebotUniverse SVG coordinate transform](https://github.com/DeebotUniverse/client.py/blob/bef31f164b3cdbd4c360ff26d5b08a0a76edfb38/src/map/mod.rs)
 - [DeebotUniverse map and event handling](https://github.com/DeebotUniverse/client.py/blob/bef31f164b3cdbd4c360ff26d5b08a0a76edfb38/deebot_client/map.py)
 - [ecovacs-privacy-control](https://github.com/kushagharahi/ecovacs-privacy-control) — useful reference for the XML `SetM` protocol (the command was then confirmed on a DEEBOT 900).
+- [Legacy XML coordinate-cleaning implementation](https://github.com/Ligio/ozmo/blob/master/ozmo/__init__.py) and [upstream XML cleaning fix](https://github.com/DeebotUniverse/client.py/pull/982) — references for legacy `SpotArea` commands.
 - [Bumper](https://github.com/DeebotUniverse/bumper)
 
 License: MIT.

@@ -1,0 +1,72 @@
+/* Run with playwright and a locally installed Chromium (CHROMIUM_PATH overrides path). */
+const {chromium}=require("playwright");
+const assert=require("node:assert/strict");
+const path=require("node:path");
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||"/usr/bin/chromium",headless:true,args:["--no-sandbox"]});
+  try{
+    const page=await browser.newPage({viewport:{width:850,height:1050}});
+    const errors=[];
+    page.on("pageerror",e=>errors.push(e.message));
+    await page.setContent('<style>body{background:#121212;color:#fff;font:14px system-ui}ha-card{display:block;background:#1c1c1c;border-radius:12px;--primary-text-color:#eee;--secondary-text-color:#aaa;--divider-color:#444;--primary-color:#03a9f4}deebot-boundary-editor-card{width:560px;margin:12px auto}</style><deebot-boundary-editor-card></deebot-boundary-editor-card>');
+    await page.addScriptTag({path:path.resolve(__dirname,"../custom_components/deebot_boundary_editor/www/deebot-boundary-editor-card.js")});
+    await page.evaluate(()=>{
+      const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 130"><rect x="5" y="5" width="90" height="120" fill="#b8dafa"/><g class="w"><path class="v" fill="#e33" d="M20 20 L20 40 L44 40 L44 20 Z"/></g></svg>';
+      window.calls=[];
+      window.hassMock={states:{'vacuum.test':{state:"docked"},'image.test':{state:"first"}},
+        callWS:async d=>{
+          window.calls.push(d);
+          if(d.type.endsWith("/get"))return {map_id:"1",revision:"test-vw",boundaries:{"1":[1000,-1000,1000,-2000,2200,-2000,2200,-1000]},svg,image_entity:"image.test",vacuum_entity:"vacuum.test"};
+          if(d.type.endsWith("/rooms"))return {map_id:"10",revision:"test-sa",rooms:{"0":[250,-250,4500,-250,4500,-3000,250,-3000,250,-250],"1":[250,-3200,4500,-3200,4500,-6000,250,-6000,250,-3200]}};
+          if(d.type.endsWith("/map"))return {svg};
+          if(d.type.endsWith("/clean"))return {verified:true,warning:null};
+          throw Error("Unexpected call: "+d.type);
+        },
+        callService:async(...a)=>window.calls.push(a)};
+      window.card=document.querySelector("deebot-boundary-editor-card");
+      card.setConfig({title:"Synthetic test"});card.hass=window.hassMock;
+    });
+    const button=id=>page.locator("deebot-boundary-editor-card").locator("#"+id);
+    await page.waitForFunction(()=>window.card.valid&&!window.card.busy);
+    assert.equal(await button("count").textContent(),"1 Sperrflächen");
+    await button("roomsTab").click();
+    await page.waitForFunction(()=>window.card.roomsData&&!window.card.busy);
+    assert.equal(await page.locator("deebot-boundary-editor-card [data-room]").count(),2);
+    assert(await button("clean").isDisabled());
+    await page.locator("deebot-boundary-editor-card [data-room='0']").click({position:{x:10,y:15}});
+    assert.equal(await page.evaluate(()=>card.roomSelected),"0");
+    page.once("dialog",d=>d.dismiss());
+    await button("clean").click();
+    assert.equal(await page.evaluate(()=>calls.filter(x=>x.type?.endsWith("/clean")).length),0);
+    page.once("dialog",d=>d.accept());
+    await button("clean").click();
+    await page.waitForFunction(()=>!card.busy);
+    assert.deepEqual(await page.evaluate(()=>calls.filter(x=>x.type?.endsWith("/clean"))[0]),{type:"deebot_boundary_editor/clean",revision:"test-vw",map_id:"1",room_id:"0",room_revision:"test-sa"});
+    await page.evaluate(()=>{hassMock.states["vacuum.test"].state="cleaning";card.hass=hassMock;});
+    assert(await button("clean").isDisabled());
+    await button("dock").click();
+    assert.deepEqual(await page.evaluate(()=>calls.find(Array.isArray)),["vacuum","return_to_base",{entity_id:"vacuum.test"}]);
+    await page.evaluate(()=>{hassMock.states["vacuum.test"].state="docked";card.hass=hassMock;});
+    await button("areaTab").click();
+    const [a,b]=await page.evaluate(()=>[[12,14],[32,34]].map(([x,y])=>{const p=new DOMPoint(x,y).matrixTransform(card.$.map.getScreenCTM());return {x:p.x,y:p.y};}));
+    await page.mouse.move(a.x,a.y);await page.mouse.down();await page.mouse.move(b.x,b.y,{steps:5});await page.mouse.up();
+    assert.deepEqual(await page.evaluate(()=>card.area.map(n=>Math.round(n/10)*10)),[600,-700,1600,-1700]);
+    assert(!(await button("clean").isDisabled()));
+    page.once("dialog",d=>d.accept());await button("clean").click();await page.waitForFunction(()=>!card.busy);
+    const target=await page.evaluate(()=>calls.filter(x=>x.type?.endsWith("/clean"))[1]);
+    assert.deepEqual(target.rectangle.map(n=>Math.round(n/10)*10),[600,-700,1600,-1700]);
+    assert(!target.room_id);
+    await button("boundariesTab").click();
+    await button("draw").click();
+    const [c,d]=await page.evaluate(()=>[[60,60],[70,72]].map(([x,y])=>{const p=new DOMPoint(x,y).matrixTransform(card.$.map.getScreenCTM());return {x:p.x,y:p.y};}));
+    await page.mouse.move(c.x,c.y);await page.mouse.down();await page.mouse.move(d.x,d.y,{steps:5});await page.mouse.up();
+    assert(await page.evaluate(()=>card.dirty));
+    await button("roomsTab").click();
+    assert.equal(await page.evaluate(()=>card.tab),"boundaries");
+    await button("discard").click();
+    assert(!await page.evaluate(()=>card.dirty));
+    assert.equal(await page.evaluate(()=>calls.filter(x=>x.type?.endsWith("/save")).length),0);
+    assert.deepEqual(errors,[]);
+    console.log("PASS: browser modes, room selection, confirmation, area drawing, dock request, dirty edit guard");
+  }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exit(1)});

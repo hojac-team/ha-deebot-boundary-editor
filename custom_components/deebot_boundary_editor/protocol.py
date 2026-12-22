@@ -29,3 +29,59 @@ def set_xml(map_id, shapes):
     for shape in shapes:
         ET.SubElement(root, "m", {"v": json.dumps(coordinates(shape), separators=(",", ":"))})
     return root
+
+
+def room_polygon(value):
+    """Parse the semicolon-delimited room outline returned by older XML robots."""
+    if not isinstance(value, str) or len(value) > 40000:
+        raise ValueError("Ungültiger Raumumriss.")
+    try:
+        pairs = [part.split(",") for part in value.split(";") if part.strip()]
+        if any(len(pair) != 2 for pair in pairs):
+            raise ValueError
+        points = [tuple(int(n) for n in pair) for pair in pairs]
+    except (ValueError, TypeError) as err:
+        raise ValueError("Ungültiger Raumumriss.") from err
+    if len(points) > 2000 or len(set(points)) < 3 or any(abs(n) > 50000 for p in points for n in p):
+        raise ValueError("Ungültiger Raumumriss.")
+    if not sum(a[0]*b[1]-b[0]*a[1] for a, b in zip(points, points[1:]+points[:1])):
+        raise ValueError("Raumumriss ohne Fläche.")
+    return [n for p in points for n in p]
+
+
+def clean_rectangle(value):
+    """Normalize four robot coordinates to upper-left and lower-right."""
+    v = coordinates(value)
+    if len(v) != 4 or abs(v[2]-v[0]) < 100 or abs(v[3]-v[1]) < 100:
+        raise ValueError("Reinigungsrechteck muss mindestens 10 × 10 cm groß sein.")
+    return [min(v[0], v[2]), max(v[1], v[3]), max(v[0], v[2]), min(v[1], v[3])]
+
+
+def clean_xml(*, room_id=None, rectangle=None):
+    """Hardware-tested legacy SpotArea XML. One pass, exactly one target."""
+    if (room_id is None) == (rectangle is None):
+        raise ValueError("Genau ein Raum oder Rechteck ist erforderlich.")
+    args = {"type": "SpotArea", "act": "s", "speed": "standard", "deep": "1"}
+    if room_id is not None:
+        if not isinstance(room_id, str) or not room_id.isascii() or not room_id.isdecimal() or len(room_id) > 8:
+            raise ValueError("Ungültige Raum-ID.")
+        args["mid"] = room_id
+    else:
+        args["p"] = ",".join(map(str, clean_rectangle(rectangle)))
+    root = ET.Element("ctl")
+    ET.SubElement(root, "clean", args)
+    return root
+
+
+def clean_matches(response, request):
+    """Verify the reported mode and selected target, not physical completion."""
+    actual, expected = response.find("clean"), request.find("clean")
+    if actual is None or expected is None or actual.get("type") != "SpotArea" or actual.get("st") != "s":
+        return False
+    if "mid" in expected.attrib:
+        return actual.get("mid") == expected.get("mid")
+    try:
+        numbers = [float(n) for n in actual.get("p", "").split(",")]
+        return len(numbers) == 4 and numbers == [float(n) for n in expected.get("p", "").split(",")] and actual.get("deep") == "1"
+    except ValueError:
+        return False

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0-alpha.1 – interactive cleaning map preview
+
+- Read legacy XML room set `sa` and room polygons independently of virtual boundaries.
+- Add separate room selection and rectangle cleaning modes, preserving all boundary-editing functionality.
+- Direct local `SpotArea` commands use either `mid` (room ID) or `p` (rectangle). The legacy commands, including return to dock, have been tested on physical hardware.
+- Check docked state and map revisions, confirm the intended target, and read back the reported cleaning mode. Never retry an ambiguous start automatically.
+- Automated protocol, mock backend and geometry tests. New HA UI and touch behavior are not yet hardware-validated. Single room/rectangle with one pass only for now.
+
+
 ## 0.1.0 – first experimental release
 
 - Local Home Assistant integration and interactive SVG boundary editor for the DEEBOT 900 (ls1ok3), using Bumper.

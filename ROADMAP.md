@@ -7,8 +7,13 @@
 - [x] Confirm installation through a HACS custom repository.
 - [ ] Confirm native map refresh without integration reload, touch interactions, backup restoration and HACS update flow.
 
-## 0.2 – map interaction
-- Zoom, pan and full-screen editor.
+## 0.2 – interactive cleaning map
+- [x] Legacy room set (`sa`) and room polygon readout hardware verified.
+- [x] Legacy `SpotArea` cleaning with room ID and custom rectangle hardware verified.
+- [x] Preview: separate boundary, room selection, and rectangle modes; confirmation and target readback.
+- [ ] Validate the new packaged UI on HA (desktop and touch).
+- [ ] Named persistent areas and actions for automation; multi-room selection and multiple passes after hardware validation.
+- [ ] Zoom, pan and full-screen editor.
 
 ## 0.3 – backup and coordinates
 - Backup export/import and preview before restore.
@@ -25,7 +30,7 @@
 - **Do not overwrite the robot's SLAM map.** DXF is initially a visual reference only; editing or augmenting the robot's actual navigation map is a separate, unverified research task. Missing walls may optionally be represented as manually confirmed virtual restrictions.
 
 ## Later exploration
-- Room management and targeted room cleaning, if supported by the device protocol.
+- Room naming and further room management, if supported by the device protocol.
 - Support additional DEEBOT models after hardware validation.
 
 Do not upload private household floor plans, real device IDs, access tokens, or real map coordinates to this repository. Use synthetic fixtures.
