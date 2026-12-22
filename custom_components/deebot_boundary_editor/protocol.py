@@ -48,6 +48,25 @@ def room_polygon(value):
         raise ValueError("Raumumriss ohne Fläche.")
     return [n for p in points for n in p]
 
+def room_segments(data):
+    """Map HA segment IDs to legacy room IDs; remapping must not silently retarget.
+
+    The legacy room-set ID alone may be reused. Fingerprint each actual outline,
+    ignoring only winding direction, start vertex and a repeated closing vertex.
+    """
+    segments = {}
+    for room_id, coords in data["rooms"].items():
+        points = list(zip(coords[::2], coords[1::2]))
+        while len(points) > 1 and points[-1] == points[0]:
+            points.pop()
+        smallest = min(points)
+        canonical = min(tuple(p[i:] + p[:i]) for p in (points, points[::-1])
+                        for i, point in enumerate(p) if point == smallest)
+        segment_id = "sa:" + revision({"map": data["map_id"], "room": room_id,
+                                       "outline": canonical})
+        segments[segment_id] = room_id
+    return segments
+
 
 def clean_rectangle(value):
     """Normalize four robot coordinates to upper-left and lower-right."""

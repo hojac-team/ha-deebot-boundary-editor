@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0-alpha.3 – native HA room mapping
+
+- Companion vacuum entity with native HA segment mapping and single-room `vacuum.clean_area` automation support.
+- Original Ecovacs integration remains unchanged; ordinary supported controls are forwarded.
+- Revalidate current legacy room geometry before cleaning; refuse stale mappings, multiple segments and ambiguous duplicate starts.
+- Details button opens the companion's HA dialog; mapped HA area names appear in the room view.
+- Mock tests for permissions, lifecycle-independent state mirroring, segment IDs, safe single-room dispatch and stale mappings. Live HA validation still pending.
+
 ## 0.2.0-alpha.2 – integrated vacuum controls
 
 - Live vacuum state and native start/pause, stop and return-to-dock controls in every map mode.

@@ -16,7 +16,8 @@ spec.loader.exec_module(p)
 tree = ast.parse((component / "__init__.py").read_text())
 editor = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Editor")
 ns = {"asyncio": asyncio, "time": time, "ET": ET, "revision": p.revision,
-      "clean_xml": p.clean_xml, "clean_matches": p.clean_matches, "room_polygon": p.room_polygon}
+      "clean_xml": p.clean_xml, "clean_matches": p.clean_matches, "room_polygon": p.room_polygon,
+      "room_segments": p.room_segments}
 exec(compile(ast.Module(body=[editor], type_ignores=[]), "<editor>", "exec"), ns)
 Editor = ns["Editor"]
 
@@ -48,6 +49,27 @@ class FakeEditor(Editor):
 
 
 class TestEditor(unittest.IsolatedAsyncioTestCase):
+    async def test_native_mapped_room(self):
+        e=FakeEditor()
+        sid=next(iter(p.room_segments(e.rooms)))
+        r=await e.clean_segment(sid)
+        self.assertTrue(r["verified"])
+        self.assertEqual(e.calls[0][1].find("clean").get("mid"),"0")
+        with self.assertRaises(ValueError):
+            await e.clean_segment(sid)
+        self.assertEqual(len(e.calls),2)
+
+    async def test_native_stale_room_and_busy(self):
+        e=FakeEditor()
+        sid=next(iter(p.room_segments(e.rooms)))
+        e.rooms["rooms"]["0"]=[0,0,1200,0,1200,1000,0,1000]
+        with self.assertRaisesRegex(ValueError,"Raumkarte geändert"):
+            await e.clean_segment(sid)
+        e.state="cleaning"
+        with self.assertRaisesRegex(ValueError,"angedocktem"):
+            await e.clean_segment(next(iter(p.room_segments(e.rooms))))
+        self.assertEqual(e.calls,[])
+
     async def test_verified_room_and_cooldown(self):
         e=FakeEditor()
         r=await e.clean(p.revision(e.before),"1",room_id="0",room_revision=p.revision(e.rooms))

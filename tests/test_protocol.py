@@ -58,6 +58,16 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.clean_xml(**kwargs)
 
+    def test_native_segment_identity(self):
+        a = {"map_id":"2","rooms":{"0":[0,0,1000,0,1000,1000,0,1000,0,0]}}
+        b = {"map_id":"2","rooms":{"0":[1000,0,0,0,0,1000,1000,1000]}}
+        self.assertEqual(p.room_segments(a),p.room_segments(b))
+        self.assertEqual(list(p.room_segments(a).values()),["0"])
+        b["rooms"]["0"][0]=900
+        self.assertNotEqual(p.room_segments(a),p.room_segments(b))
+        self.assertNotEqual(p.room_segments(a),p.room_segments({**a,"map_id":"3"}))
+        self.assertNotEqual(p.room_segments(a),p.room_segments({**a,"rooms":{"1":a["rooms"]["0"]}}))
+
     def test_clean_readback(self):
         from xml.etree import ElementTree as ET
         request = p.clean_xml(rectangle=[500,600,1750,-450])

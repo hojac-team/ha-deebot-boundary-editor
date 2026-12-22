@@ -1,6 +1,6 @@
 # DEEBOT Boundary Editor
 
-**Version 0.2.0-alpha.2 — experimental cleaning-map preview**
+**Version 0.2.0-alpha.3 — experimental cleaning-map preview**
 
 A local Home Assistant integration and interactive dashboard card for virtual boundaries, room cleaning and custom rectangle cleaning on an Ecovacs DEEBOT 900 using Bumper. The native Ecovacs integration remains unchanged.
 
@@ -22,7 +22,7 @@ The first end-to-end desktop test on a physical DEEBOT 900 confirmed installatio
 3. Download the integration from the available default branch/version. Restart Home Assistant Core.
 4. Go to Settings → Devices & services → Add integration → **DEEBOT Boundary Editor**. Select the existing locally connected Ecovacs vacuum. The plugin obtains the current local connection details from the installed Ecovacs controller; it does not ask for your Ecovacs password.
 5. In Settings → Dashboards → Resources (enable Advanced mode if necessary), add this JavaScript module:
-   `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.2.0-alpha.2`
+   `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.2.0-alpha.3`
 6. Add a manual dashboard card:
 
 ```yaml
@@ -45,7 +45,32 @@ The legacy DEEBOT 900 reports room outlines via XML `GetMapSet` / `PullM` with t
 
 Select **Räume** to load and color the existing room polygons, then choose one and confirm **Reinigen**. Select **Rechteck** to draw a temporary green cleaning rectangle and confirm **Reinigen**. Cleaning does not write or remove virtual boundaries. Only a docked robot can be started from this card; the existing boundary revision and, for room cleaning, the room revision are checked first. If a start is uncertain, observe the robot and do not retry blindly. **Zur Station** uses the native HA return action.
 
-The direct XML commands were tested on the physical DEEBOT 900, including return to dock. The first preview's packaged UI has now been tested on HA: room polygons rendered, room and rectangle commands worked, and a remote room was reached where accessible. The new common robot control panel in alpha.2 still needs real-HA validation. This preview supports exactly one room or rectangle and one cleaning pass. Named persistent areas, automation actions, multiple room selection, additional passes, and map zoom remain future work.
+The direct XML commands were tested on the physical DEEBOT 900, including return to dock. The first preview's packaged UI has now been tested on HA: room polygons rendered, room and rectangle commands worked, and a remote room was reached where accessible. The common robot control panel and alpha.3 companion entity still need real-HA validation. This preview supports exactly one room or rectangle and one cleaning pass. Saved custom rectangle presets, multiple room selection, additional passes, schedules and map zoom remain future work.
+
+## Native Home Assistant room mapping (alpha.3)
+
+The editor now creates a separate **DEEBOT Raumreinigung** vacuum entity. It mirrors the state of the existing native Ecovacs vacuum and forwards supported ordinary commands (start, pause, stop, dock, locate and fan speed). It shares the existing local Bumper connection and does not change the native integration or the robot's map. No device reconfiguration is required. Targeted pause/resume is unverified; the companion refuses to resume a paused job via the generic start action.
+
+1. Open **Details** at the top of the editor card, or open the new vacuum entity from the editor integration's entity list. It is not the original Ecovacs entity.
+2. Select **Reinigung nach Bereich → Konfigurieren** and map the numbered segments `Raum 0`, `Raum 1` etc. to your existing HA areas. Use the editor's numbered room map to identify them. Save the mapping.
+3. Refresh the editor and select **Räume**: mapped HA area names appear in the selection details and, when short enough, on the map.
+4. With the robot docked, select one mapped area in the companion's HA dialog and start cleaning. You can also use the standard `vacuum.clean_area` action in automations. Select the **companion entity explicitly** and one area with exactly one mapped segment. Do not select multiple vacuums or all entities.
+
+Example (replace the entity ID and HA area ID with your actual IDs):
+
+```yaml
+action: vacuum.clean_area
+target:
+  entity_id: vacuum.deebot_raumreinigung
+data:
+  cleaning_area_id:
+    - example_area
+```
+
+This first native mapping preview accepts **one room per job**; multiple segments are rejected before sending a command. Cleaning requires a docked robot and a fresh room query; a shared start cooldown protects the editor and companion's targeted commands. Existing boundary settings remain unchanged. The segment ID contains a fingerprint of the room outline so a remapped/reused room number cannot silently select a different room. If the robot changes a room outline, even through normal map refinement, the corresponding mapping may need to be saved again. The editor intentionally fails closed in this preview. Native mapping and the companion's HA entity lifecycle have been tested with mocks, not yet with a live HA instance. Existing native Ecovacs controls and legacy boundary editing remain available.
+
+Scheduled cleaning and quiet-time rules are planned separately; do not assume room mapping enforces a restriction or changes the robot's existing internal schedules.
+
 
 ## Usage and safety
 

@@ -113,6 +113,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
       .meta{font-size:12px;color:var(--secondary-text-color);white-space:nowrap}
       .robot{border:1px solid var(--divider-color,#444);border-radius:11px;padding:12px;margin-bottom:12px}
       .robot-state{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin-bottom:10px}
+      .robot-state #details{margin-left:auto;display:flex;align-items:center;gap:5px;min-height:32px;padding:4px 8px;font-size:12px}
       .robot-state ha-icon{--mdc-icon-size:22px;color:var(--secondary-text-color)}
       .robot-state.running ha-icon{color:var(--primary-color,#03a9f4)}
       .robot-state.failed ha-icon{color:var(--error-color,#f44336)}
@@ -149,7 +150,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
       <ha-card>
         <header><h2 id="title"></h2><span class="meta" id="count"></span></header>
         <div class="robot" role="group" aria-label="Robotersteuerung">
-          <div class="robot-state" id="robotStatus"><ha-icon icon="mdi:robot-vacuum"></ha-icon><span id="robotState">Unbekannt</span></div>
+          <div class="robot-state" id="robotStatus"><ha-icon icon="mdi:robot-vacuum"></ha-icon><span id="robotState">Unbekannt</span><button id="details" title="HA-Geräteinfo und Raumzuordnung" hidden><ha-icon icon="mdi:cog-outline"></ha-icon>Details</button></div>
           <div class="robot-buttons">
             <button id="run" title="Gesamtreinigung starten"><ha-icon id="runIcon" icon="mdi:play"></ha-icon><span id="runLabel">Alles reinigen</span></button>
             <button id="stop" title="Reinigung stoppen"><ha-icon icon="mdi:stop"></ha-icon><span>Stopp</span></button>
@@ -186,7 +187,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
         </svg></div>
         <div class="info"><span id="status" role="status">Lade Karte …</span><span id="selection"></span></div>
       </ha-card>`;
-    this.$=Object.fromEntries(["title","count","refresh","select","draw","delete","discard","save","map","background","measure","zones","rooms","target","status","selection","boundariesTab","roomsTab","areaTab","editTools","cleanTools","cleanDetail","clearTarget","clean","dock","run","stop","runIcon","runLabel","robotStatus","robotState","robotFeedback"].map(id=>[id,this.shadowRoot.getElementById(id)]));
+    this.$=Object.fromEntries(["title","count","refresh","select","draw","delete","discard","save","map","background","measure","zones","rooms","target","status","selection","boundariesTab","roomsTab","areaTab","editTools","cleanTools","cleanDetail","clearTarget","clean","dock","run","stop","runIcon","runLabel","robotStatus","robotState","robotFeedback","details"].map(id=>[id,this.shadowRoot.getElementById(id)]));
     this.$.boundariesTab.onclick=()=>this.switchTab("boundaries");
     this.$.roomsTab.onclick=()=>this.switchTab("rooms");
     this.$.areaTab.onclick=()=>this.switchTab("area");
@@ -195,6 +196,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     this.$.run.onclick=()=>this.robotAction(robotControls(this.vacuumState).primary);
     this.$.stop.onclick=()=>this.robotAction("stop");
     this.$.dock.onclick=()=>this.robotAction("return_to_base");
+    this.$.details.onclick=()=>this.openDetails();
     this.$.refresh.onclick=()=>{if(!this.dirty||confirm("Lokale Änderungen verwerfen und neu laden?"))this.load();};
     this.$.select.onclick=()=>{this.mode="select";this.controls();this.message("Sperrfläche antippen und ziehen. Ecken zum Ändern der Größe ziehen.");};
     this.$.draw.onclick=()=>{this.mode="draw";this.selected=null;this.drawZones();this.controls();this.message("Rechteck auf der Karte aufziehen.");};
@@ -228,6 +230,8 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     this.$.runLabel.textContent=rc.primaryLabel;
     this.$.run.title=rc.primaryLabel;
     const startBlocked=this.busy||this.dirty||!!this.drag||this.startPending;
+    this.$.details.hidden=!this.segmentsEntity;
+    this.$.details.disabled=startBlocked||this.robotPending||!this._hass?.states[this.segmentsEntity];
     this.$.run.disabled=!this.vacuumEntity||this.robotPending||!rc.primary||(rc.primary==="start"&&startBlocked);
     this.$.stop.disabled=!this.vacuumEntity||this.robotPending||!rc.stop;
     this.$.dock.disabled=!this.vacuumEntity||this.robotPending||!rc.dock;
@@ -237,7 +241,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     this.$.clearTarget.disabled=this.busy||!!this.drag||!target;
     const fmt=n=>n.toLocaleString("de-DE",{maximumFractionDigits:2});
     const area=this.area&&Math.abs((this.area[2]-this.area[0])*(this.area[3]-this.area[1]))/1e6;
-    this.$.cleanDetail.textContent=this.tab==="rooms"?(room?"Raum "+this.roomSelected+" · "+fmt(polygonArea(room))+" m²":"Raum antippen · 1 Durchgang"):(this.area?fmt(area)+" m² · 1 Durchgang":"Rechteck aufziehen · 1 Durchgang");
+    this.$.cleanDetail.textContent=this.tab==="rooms"?(room?this.roomLabel(this.roomSelected)+" · "+fmt(polygonArea(room))+" m²":"Raum antippen · 1 Durchgang"):(this.area?fmt(area)+" m² · 1 Durchgang":"Rechteck aufziehen · 1 Durchgang");
     this.$.refresh.disabled=this.busy;
     this.$.select.disabled=this.$.draw.disabled=!enabled;
     this.$.delete.disabled=!enabled||!this.selected||this.rows.length<=1;
@@ -249,6 +253,14 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     this.$.count.textContent=this.tab==="rooms"?(this.roomsData?Object.keys(this.roomsData.rooms).length+" Räume":"Räume"):this.tab==="area"?"Bereichsreinigung":this.rows.length+" Sperrflächen"+(this.dirty?" • geändert":"");
     const s=this.rows.find(r=>r.key===this.selected);
     this.$.selection.textContent=editing&&s?("ID "+s.key+(rectangle(s.coords)?" · Rechteck":" · Linie/Polygon")):"";
+  }
+  roomLabel(id){
+    const name=this.roomsData?.room_names?.[id];
+    return name?name+" (Raum "+id+")":"Raum "+id;
+  }
+  openDetails(){
+    if(!this.segmentsEntity||!this._hass?.states[this.segmentsEntity]||this.busy||this.dirty||this.drag||this.startPending||this.robotPending)return;
+    this.dispatchEvent(new CustomEvent("hass-more-info",{detail:{entityId:this.segmentsEntity},bubbles:true,composed:true}));
   }
   async switchTab(tab){
     if(this.busy||this.drag||tab===this.tab)return;
@@ -271,7 +283,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
   async startClean(){
     if(!this.valid||!this.docked||this.busy||this.dirty||this.drag||this.startPending||this.robotPending||this.tab==="boundaries")return;
     const isRoom=this.tab==="rooms";
-    const label=isRoom?"Raum "+this.roomSelected:"eingezeichnetes Rechteck";
+    const label=isRoom?this.roomLabel(this.roomSelected):"eingezeichnetes Rechteck";
     const extra=isRoom?{room_id:this.roomSelected,room_revision:this.roomsData?.revision}:{rectangle:this.area};
     if(isRoom?(!this.roomsData?.rooms?.[this.roomSelected]||!extra.room_revision):!this.area)return;
     if(!confirm(label+" jetzt mit einem Durchgang reinigen? Die Sperrflächen bleiben unverändert."))return;
@@ -338,7 +350,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
         || (this.config.vacuum_entity && this.config.vacuum_entity !== data.vacuum_entity)) {
       throw new Error("Die Kartenkonfiguration passt nicht zum eingerichteten Gerät.");
     }
-    this.imageEntity=data.image_entity;this.vacuumEntity=data.vacuum_entity;
+    this.imageEntity=data.image_entity;this.vacuumEntity=data.vacuum_entity;this.segmentsEntity=data.segments_entity||null;
     this.rows=Object.entries(data.boundaries).map(([key,coords])=>({key,coords}));
     this.original=clone(this.rows);this.mapId=data.map_id;this.revision=data.revision;
     this.selected=null;this.mode="select";this.valid=false;this.area=null;this.roomSelected=null;this.roomsData=null;
@@ -413,7 +425,8 @@ class DeebotBoundaryEditorCard extends HTMLElement {
         const txt=node("text",{x:(b[0]+b[2])/2,y:(b[1]+b[3])/2,"font-size":Math.max(3,Math.min(5,this.view[2]/36)),
           "font-weight":"bold","text-anchor":"middle","dominant-baseline":"middle",fill:"#fff",stroke:"#202020","stroke-width":.6,
           "paint-order":"stroke","pointer-events":"none"});
-        txt.textContent=id;rg.append(txt);
+        const label=this.roomsData.room_names?.[id];
+        txt.textContent=label&&label.length<=16?label:id;rg.append(txt);
       }
     }
     if(this.tab==="area"&&this.area){

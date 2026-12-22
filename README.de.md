@@ -1,4 +1,4 @@
-# DEEBOT Sperrflächeneditor – Version 0.2.0-alpha.2
+# DEEBOT Sperrflächeneditor – Version 0.2.0-alpha.3
 
 Diese Erweiterung dient zur lokalen Bearbeitung von Sperrflächen des DEEBOT 900 (Modell-ID `ls1ok3`) über Bumper und die native Ecovacs-Integration in Home Assistant. Sie verändert weder Bumper noch die offizielle Integration.
 
@@ -8,7 +8,7 @@ Diese Erweiterung dient zur lokalen Bearbeitung von Sperrflächen des DEEBOT 900
 2. `https://github.com/hojac-team/ha-deebot-boundary-editor` mit Kategorie **Integration** hinzufügen.
 3. Integration herunterladen und HA-Core neu starten.
 4. Einstellungen → Geräte & Dienste → Integration hinzufügen → **DEEBOT Boundary Editor**. Den vorhandenen Ecovacs-Sauger auswählen. Voraussetzung ist eine funktionierende lokal konfigurierte Ecovacs-Integration (HTTP-REST-Adresse von Bumper), eine aktivierte Kartenentität und Modell `ls1ok3`. Gerätespezifische Zugangsdaten müssen nicht erneut eingegeben werden.
-5. Einstellungen → Dashboards → Ressourcen → Ressource hinzufügen (ggf. erweiterten Modus im Benutzerprofil aktivieren). URL: `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.2.0-alpha.2`, Typ: JavaScript-Modul.
+5. Einstellungen → Dashboards → Ressourcen → Ressource hinzufügen (ggf. erweiterten Modus im Benutzerprofil aktivieren). URL: `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.2.0-alpha.3`, Typ: JavaScript-Modul.
 6. Im gewünschten Dashboard eine manuelle Karte hinzufügen:
 
 ```yaml
@@ -29,7 +29,32 @@ In **Räume** werden die vom DEEBOT gelieferten Raumumrisse farbig dargestellt. 
 
 Der Roboter muss angedockt sein. Vor dem Start werden Karten- und Sperrflächenrevision (bei Raumauswahl zusätzlich die Raumrevision) geprüft. Der Zielmodus wird durch `GetCleanState` kontrolliert. Bei unklarer Rückmeldung den Roboter beobachten, nicht blind erneut starten. **Zur Station** nutzt die native HA-Aktion.
 
-Die XML-Befehle wurden am DEEBOT 900 inklusive Rückkehr zur Station praktisch getestet. Die erste Paketversion mit grafischer Bedienung wurde im laufenden HA getestet. Die neuen allgemeinen Steuerungsschaltflächen in alpha.2 müssen noch im laufenden HA geprüft werden. Zunächst werden je ein Raum oder Rechteck und ein Durchgang unterstützt. Benannte gespeicherte Flächen, Automationsaktionen, mehrere Räume, weitere Durchgänge und Zoom folgen erst nach Prüfung.
+Die XML-Befehle wurden am DEEBOT 900 inklusive Rückkehr zur Station praktisch getestet. Die erste Paketversion mit grafischer Bedienung wurde im laufenden HA getestet. Die allgemeinen Steuerungsschaltflächen und die neue HA-Raumentität in alpha.3 müssen noch im laufenden HA geprüft werden. Zunächst werden je ein Raum oder Rechteck und ein Durchgang unterstützt. Gespeicherte Rechteckflächen, mehrere Räume, weitere Durchgänge, Zeitpläne und Zoom folgen erst nach Prüfung.
+
+## Native HA-Raumzuordnung (alpha.3)
+
+Die Integration legt zusätzlich die Staubsaugerentität **DEEBOT Raumreinigung** an. Sie liest dieselben Räume wie der Karteneditor, spiegelt den Zustand der nativen Ecovacs-Entität und leitet unterstützte normale Befehle (Start, Pause, Stopp, Station, Robotersuche und Saugstärke) an diese weiter. Die Originalintegration bleibt unverändert. Gezieltes Fortsetzen ist noch nicht geprüft; die neue Entität verweigert daher den generischen Start bei pausiertem Auftrag.
+
+1. In der Karte auf **Details** tippen oder unter Einstellungen → Geräte & Dienste → DEEBOT Sperrflächeneditor die neue Entität öffnen.
+2. **Reinigung nach Bereich → Konfigurieren** öffnen. Die nummerierten Räume des Roboters den vorhandenen HA-Bereichen zuordnen und speichern. Die farbige nummerierte Karte hilft bei der Identifizierung.
+3. Im Karteneditor aktualisieren und **Räume** öffnen. Zugeordnete HA-Namen erscheinen in den Auswahldetails und – bei kurzen Namen – auf der Karte.
+4. Bei angedocktem DEEBOT einen einzelnen zugeordneten Bereich über die neue Entität reinigen. Für Automatisierungen die native HA-Aktion `vacuum.clean_area` mit der neuen Entität als explizitem Ziel und einem Bereich auswählen.
+
+Beispiel (Entitäts-ID und Bereichs-ID durch die tatsächlichen IDs ersetzen):
+
+```yaml
+action: vacuum.clean_area
+target:
+  entity_id: vacuum.deebot_raumreinigung
+data:
+  cleaning_area_id:
+    - beispielbereich
+```
+
+**Noch experimentell:** Je Auftrag ist genau ein Raum mit einem Durchgang erlaubt, mehrere Segmente werden vor dem Senden abgelehnt. Die Raum-ID enthält einen Fingerabdruck des Umrisses. Bei veränderter Karte oder normaler Verfeinerung eines Raumumrisses muss die Zuordnung ggf. erneut gespeichert werden. So wird eine versehentliche Reinigung eines anderen Raums vermieden. Die Sperrflächen bleiben unverändert. Die HA-Entität und Zuordnung müssen noch am laufenden HA erprobt werden; vorhandene Ecovacs-Bedienung und Karteneditor bleiben verfügbar.
+
+Zeitpläne und Sperrzeiten sind ein separater Entwicklungsschritt und werden noch nicht von der Integration erzwungen.
+
 
 ## Nutzung
 
@@ -46,6 +71,6 @@ Der erste Praxistest an einem DEEBOT 900 bestätigt die HACS-Installation, Gerä
 
 Die veränderte Sperrfläche wurde im Praxistest auch auf der nativen Ecovacs-Karte angezeigt. Ob die automatische Aktualisierung ohne Neuladen zuverlässig funktioniert, ist noch nicht ausdrücklich bestätigt. Wenn das Kartenbild nicht synchron ist, Ecovacs neu laden und im Editor aktualisieren.
 
-Nur für HA-Administratoren, ein per Bumper selbstgehostetes unterstütztes Gerät und mindestens eine vorhandene Sperrfläche; keine Cloud- oder JSON-Modelle.
+Der Karteneditor ist HA-Administratoren vorbehalten. Die neue Raumentität folgt den HA-Entitätsberechtigungen und verlangt auch die Berechtigung für das Originalgerät. Voraussetzung ist ein per Bumper selbstgehostetes unterstütztes Gerät und mindestens eine vorhandene Sperrfläche; keine Cloud- oder JSON-Modelle.
 
 [Englische Dokumentation](README.md) · [Entwicklungsplanung](ROADMAP.md)

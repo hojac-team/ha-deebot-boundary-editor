@@ -12,21 +12,25 @@ import voluptuous as vol
 
 from homeassistant.components import websocket_api
 from homeassistant.components.http import StaticPathConfig
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
+from homeassistant.helpers import area_registry as ar, entity_registry as er
 
-from .protocol import (coordinates, revision, same_shapes, set_xml, room_polygon,
+from .protocol import (coordinates, revision, same_shapes, set_xml, room_polygon, room_segments,
                        clean_xml, clean_matches)
 from .context import DOMAIN, CARD_URL, resolve
 
 _LOGGER = logging.getLogger(__name__)
+PLATFORMS = [Platform.VACUUM]
 
 class Editor:
-    def __init__(self, hass, cfg):
+    def __init__(self, hass, cfg, entry_id):
         self.hass = hass
         self.cfg = cfg
+        self.entry_id = entry_id
         self.lock = asyncio.Lock()
         self.last_clean_attempt = None
         self.store = Store(hass, 1, DOMAIN + ".backup", private=True, atomic_writes=True)
@@ -99,18 +103,69 @@ class Editor:
     async def get_rooms(self):
         async with self.lock:
             data = await self.read_rooms()
-            return {**data, "revision": revision(data)}
+            return {**data, "revision": revision(data), "room_names": self.room_names(data)}
+
+    def segment_entity_id(self):
+        return er.async_get(self.hass).async_get_entity_id("vacuum", DOMAIN, self.entry_id)
+
+    def room_names(self, data):
+        entity_id = self.segment_entity_id()
+        entity = er.async_get(self.hass).async_get(entity_id) if entity_id else None
+        if entity is None:
+            return {}
+        mapping = entity.options.get("vacuum", {}).get("area_mapping", {})
+        segments = room_segments(data)
+        areas = ar.async_get(self.hass)
+        names = {}
+        for area_id, segment_ids in mapping.items():
+            area = areas.async_get_area(area_id)
+            if area:
+                for segment_id in segment_ids:
+                    if segment_id in segments:
+                        names.setdefault(segments[segment_id], []).append(area.name)
+        return {rid: " / ".join(sorted(set(labels))) for rid, labels in names.items()}
 
     def require_docked(self):
         state = self.hass.states.get(self.cfg["vacuum_entity"])
         if not state or state.state != "docked":
             raise ValueError("Reinigung nur bei angedocktem DEEBOT starten.")
 
+    def require_start_ready(self):
+        self.require_docked()
+        if self.last_clean_attempt is not None and time.monotonic() - self.last_clean_attempt < 20:
+            raise ValueError("Start bereits versucht. Bitte Roboterstatus prüfen.")
+
+    async def start_checked(self, xml):
+        """Caller holds the lock and has validated the current map and target."""
+        self.require_start_ready()
+        self.last_clean_attempt = time.monotonic()
+        try:
+            await self.command("Clean", xml)
+        except Exception as err:
+            raise ValueError("Startstatus unklar. Nicht erneut starten; Roboterstatus prüfen.") from err
+        await asyncio.sleep(3)
+        try:
+            state = await self.command("GetCleanState", ET.Element("ctl"))
+            verified = clean_matches(state, xml)
+        except Exception:
+            verified = False
+        return {"verified": verified, "warning": None if verified else
+                "Start angenommen, Zielmodus nicht eindeutig bestätigt. Roboter beobachten, nicht erneut starten."}
+
+    async def clean_segment(self, segment_id):
+        """Execute a single native HA segment without trusting an old room number."""
+        async with self.lock:
+            self.require_start_ready()
+            await self.read()
+            rooms = await self.read_rooms()
+            room_id = room_segments(rooms).get(segment_id)
+            if room_id is None:
+                raise ValueError("Raumkarte geändert oder Raum nicht verfügbar. HA-Raumzuordnung erneut prüfen.")
+            return await self.start_checked(clean_xml(room_id=room_id))
+
     async def clean(self, expected, map_id, room_id=None, rectangle=None, room_revision=None):
         async with self.lock:
-            self.require_docked()
-            if self.last_clean_attempt is not None and time.monotonic() - self.last_clean_attempt < 20:
-                raise ValueError("Start bereits versucht. Bitte Roboterstatus prüfen.")
+            self.require_start_ready()
             xml = clean_xml(room_id=room_id, rectangle=rectangle)
             before = await self.read()
             if before["map_id"] != map_id or revision(before) != expected:
@@ -119,20 +174,7 @@ class Editor:
                 rooms = await self.read_rooms()
                 if revision(rooms) != room_revision or room_id not in rooms["rooms"]:
                     raise ValueError("Raumkarte geändert. Bitte aktualisieren.")
-            self.require_docked()
-            self.last_clean_attempt = time.monotonic()
-            try:
-                await self.command("Clean", xml)
-            except Exception as err:
-                raise ValueError("Startstatus unklar. Nicht erneut starten; Roboterstatus prüfen.") from err
-            await asyncio.sleep(3)
-            try:
-                state = await self.command("GetCleanState", ET.Element("ctl"))
-                verified = clean_matches(state, xml)
-            except Exception:
-                verified = False
-            return {"verified": verified, "warning": None if verified else
-                    "Start angenommen, Zielmodus nicht eindeutig bestätigt. Roboter beobachten, nicht erneut starten."}
+            return await self.start_checked(xml)
 
     async def svg(self):
         svg = await self.hass.async_add_executor_job(self.device().map.get_svg_map)
@@ -157,7 +199,8 @@ class Editor:
             _LOGGER.debug("Native Kartenaktualisierung fehlgeschlagen", exc_info=True)
             warning = "Sperrflächen gelesen; SVG konnte nicht aktualisiert werden. Ecovacs ggf. neu laden."
         return {**data, "revision": revision(data), "svg": svg, "warning": warning,
-                "image_entity": self.cfg["image_entity"], "vacuum_entity": self.cfg["vacuum_entity"]}
+                "image_entity": self.cfg["image_entity"], "vacuum_entity": self.cfg["vacuum_entity"],
+                "segments_entity": self.segment_entity_id()}
 
     async def get(self):
         async with self.lock:
@@ -223,15 +266,18 @@ async def async_setup_entry(hass: HomeAssistant, entry):
         resolve(hass, entry.data["vacuum_entity"])
     except ValueError as err:
         raise ConfigEntryNotReady(str(err)) from err
-    editor = Editor(hass, dict(entry.data))
+    editor = Editor(hass, dict(entry.data), entry.entry_id)
     entry.runtime_data = editor
     hass.data[DOMAIN]["editor"] = editor
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry):
-    hass.data[DOMAIN].pop("editor", None)
-    return True
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        hass.data[DOMAIN].pop("editor", None)
+    return unloaded
 
 
 def active_editor(hass):

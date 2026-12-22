@@ -2,7 +2,8 @@ const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/st
 const js=fs.readFileSync(path.resolve(__dirname,"../custom_components/deebot_boundary_editor/www/deebot-boundary-editor-card.js"),"utf8");
 let accept=true;
 const context={HTMLElement:class{attachShadow(){}},customElements:{get(){return false},define(){}},window:{},
-  confirm:()=>accept,clearTimeout(){},setTimeout(){return 1}};
+  confirm:()=>accept,clearTimeout(){},setTimeout(){return 1},
+  CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;this.bubbles=options.bubbles;this.composed=options.composed;}}};
 vm.createContext(context);
 vm.runInContext(js+"\nthis.Card=DeebotBoundaryEditorCard;this.robotControls=robotControls",context);
 const plain=x=>JSON.parse(JSON.stringify(x));
@@ -12,13 +13,15 @@ const plain=x=>JSON.parse(JSON.stringify(x));
   card.valid=true;card.mapId="1";card.revision="wall-rev";card.vacuumEntity="vacuum.test";
   card._hass={states:{"vacuum.test":{state:"docked"}},callWS:async d=>{
     calls.push(plain(d));
-    if(d.type.endsWith("/rooms"))return {map_id:"2",revision:"room-rev",rooms:{"0":[0,0,1000,0,1000,1000,0,1000]}};
+    if(d.type.endsWith("/rooms"))return {map_id:"2",revision:"room-rev",rooms:{"0":[0,0,1000,0,1000,1000,0,1000]},room_names:{"0":"Testküche"}};
     if(d.type.endsWith("/clean"))return {verified:true,warning:null};
     throw Error("Unexpected request");
   }};
   card.drawZones=()=>{};card.controls=()=>{};card.message=()=>{};
   await card.switchTab("rooms");
   assert.equal(card.tab,"rooms");
+  assert.equal(card.roomLabel("0"),"Testküche (Raum 0)");
+  assert.equal(card.roomLabel("1"),"Raum 1");
   assert.deepEqual(calls,[{type:"deebot_boundary_editor/rooms"}]);
   await card.startClean();assert.equal(calls.length,1); // no target
   card.roomSelected="0";accept=false;
@@ -52,6 +55,14 @@ const plain=x=>JSON.parse(JSON.stringify(x));
   state("returning");await card.robotAction("return_to_base");assert.equal(native.length,5);
   state("unavailable");await card.robotAction("start");await card.robotAction("stop");await card.robotAction("return_to_base");
   assert.equal(native.length,5);
+  const events=[];
+  card.segmentsEntity="vacuum.rooms";
+  card._hass.states["vacuum.rooms"]={state:"docked"};
+  card.dispatchEvent=e=>events.push(plain(e));
+  state("docked");card.openDetails();
+  assert.deepEqual(events,[{type:"hass-more-info",detail:{entityId:"vacuum.rooms"},bubbles:true,composed:true}]);
+  card.rows=[{key:"1",coords:[0,0,1000,1000]}];
+  card.openDetails();assert.equal(events.length,1); // no popup with unsaved edits
   assert.equal(context.robotControls("cleaning").primary,"pause");
   assert.equal(context.robotControls("paused").primaryLabel,"Fortsetzen");
   assert.equal(context.robotControls("docked").dock,false);
