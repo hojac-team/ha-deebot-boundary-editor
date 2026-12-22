@@ -1,0 +1,17 @@
+{
+  "title": "DEEBOT Sperrflächeneditor",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Lokal verbundenen DEEBOT auswählen",
+        "description": "Voraussetzung ist eine geladene Ecovacs-Integration mit lokaler Bumper-REST-Adresse, aktivierter Kartenentität und einem DEEBOT 900 (ls1ok3).",
+        "data": {"vacuum_entity": "Saugroboter"}
+      }
+    },
+    "error": {"device_unavailable": "Der ausgewählte Roboter oder seine Karte ist nicht mehr verfügbar."},
+    "abort": {
+      "no_supported_device": "Kein unterstützter lokaler DEEBOT 900 mit aktivierter Karte gefunden.",
+      "already_configured": "Der Sperrflächeneditor ist bereits eingerichtet."
+    }
+  }
+}

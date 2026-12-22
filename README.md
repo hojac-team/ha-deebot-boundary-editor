@@ -1,2 +1,71 @@
-# ha-deebot-boundary-editor
-Local Ecovacs DEEBOT map and virtual boundary editor for Home Assistant using Bumper.
+# DEEBOT Boundary Editor
+
+**Experimental alpha — 0.1.0-alpha.1**
+
+A local Home Assistant integration and interactive dashboard card for virtual boundaries on an Ecovacs DEEBOT 900 using Bumper. The native Ecovacs integration remains unchanged.
+
+[Deutsche Anleitung](README.de.md) · [Roadmap](ROADMAP.md)
+
+## Compatibility
+
+- Verified protocol: DEEBOT 900 Series, model ID `ls1ok3`, using XML over MQTT with Bumper.
+- Initial target: Home Assistant Core 2026.12.3, Bumper HA app 0.4.2.
+- An already working native Ecovacs integration using a **local HTTP custom REST URL** and an enabled map image is required. Cloud mode and other robots are deliberately unsupported.
+- One configured device is supported in this alpha. At least one existing virtual boundary is needed to validate the SVG coordinate transform.
+
+The device's read/write protocol was tested on a physical DEEBOT 900. This packaged integration, UI setup and dashboard card have not yet been tested end-to-end on Home Assistant. Treat it as experimental and start with read-only checks.
+
+## HACS installation
+
+1. Open HACS → menu → Custom repositories.
+2. Enter `https://github.com/hojac-team/ha-deebot-boundary-editor` and choose **Integration**.
+3. Download the integration from the available default branch/version. Restart Home Assistant Core.
+4. Go to Settings → Devices & services → Add integration → **DEEBOT Boundary Editor**. Select the existing locally connected Ecovacs vacuum. The plugin obtains the current local connection details from the installed Ecovacs controller; it does not ask for your Ecovacs password.
+5. In Settings → Dashboards → Resources (enable Advanced mode if necessary), add this JavaScript module:
+   `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.1.0-alpha.1`
+6. Add a manual dashboard card:
+
+```yaml
+type: custom:deebot-boundary-editor-card
+title: DEEBOT – Virtual boundaries
+grid_options:
+  columns: 12
+  rows: auto
+```
+
+The card uses the device selected in the integration. No separate frontend download or YAML configuration is required. The initial card controls are in German. After an update, refresh the dashboard/browser; the bundled resource is served without long-lived cache headers.
+
+## Usage and safety
+
+- Open the card and compare all boundaries with the official Ecovacs map. No write occurs just by opening the card.
+- Draw a rectangle using **+ Sperrfläche**. Select an existing area to drag it, or drag a corner to resize a rectangle; **Löschen** deletes a draft area and **Verwerfen** discards all local edits.
+- The overlay does not edit the native map image. The original SVG's virtual-wall paths are replaced only in the editor display. If the geometry does not align uniquely with the robot's coordinate data, editing is disabled.
+- Only a HA administrator can call the editor backend. The robot must be docked to save. **Speichern** asks for confirmation, re-reads the existing list, verifies the revision, saves a local backup, sends the new full list, then reads it back.
+- On this firmware, `SetM` replaces **all** virtual boundaries and assigns new IDs. IDs must not be used as persistent automation identifiers. The last boundary cannot be deleted in this version because empty-list behavior has not been validated.
+- Only add/move/resize/delete rectangles (and move/delete existing line boundaries) when you can verify the desired positions. Never rely on virtual boundaries alone to prevent falls or injury.
+- If readback differs, do not retry blindly or start a cleaning run. Reload the latest data and inspect the backup. Up to 20 pre-write snapshots are retained in HA's private storage at `.storage/deebot_boundary_editor.backup`. Manual restoration and an export UI are future work.
+- The editor requests a targeted update from the native Ecovacs library. If the displayed native image is still stale, reload Ecovacs, then use **Aktualisieren**. This targeted refresh is a hypothesis from upstream code, not yet validated on HA.
+- The integration uses existing controller internals to obtain local Bumper details and the SVG. Compatibility can change with Home Assistant or the Deebot client. A race with external clients between preflight check and write cannot be completely excluded. Do not edit the map simultaneously elsewhere.
+
+## Development
+
+The component is installed entirely from `custom_components/deebot_boundary_editor/`. The frontend JavaScript has no external dependencies. It is served by Home Assistant and communicates with an authenticated, admin-restricted WebSocket API; the browser never connects directly to Bumper. No external server or cloud service is used by this editor.
+
+Run:
+```sh
+python tests/test_protocol.py
+node tests/geometry_test.cjs
+node --check custom_components/deebot_boundary_editor/www/deebot-boundary-editor-card.js
+```
+
+The test coordinates are synthetic. Python syntax, protocol and coordinate transformation tests passed locally. Browser and real-HA integration tests are pending.
+
+## Technical references
+
+- [Home Assistant native SVG image](https://github.com/home-assistant/core/blob/2026.12.3/homeassistant/components/ecovacs/image.py)
+- [DeebotUniverse SVG coordinate transform](https://github.com/DeebotUniverse/client.py/blob/bef31f164b3cdbd4c360ff26d5b08a0a76edfb38/src/map/mod.rs)
+- [DeebotUniverse map and event handling](https://github.com/DeebotUniverse/client.py/blob/bef31f164b3cdbd4c360ff26d5b08a0a76edfb38/deebot_client/map.py)
+- [ecovacs-privacy-control](https://github.com/kushagharahi/ecovacs-privacy-control) — useful reference for the XML `SetM` protocol (the command was then confirmed on a DEEBOT 900).
+- [Bumper](https://github.com/DeebotUniverse/bumper)
+
+License: MIT.

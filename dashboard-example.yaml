@@ -1,0 +1,5 @@
+type: custom:deebot-boundary-editor-card
+title: DEEBOT – Sperrflächen
+grid_options:
+  columns: 12
+  rows: auto

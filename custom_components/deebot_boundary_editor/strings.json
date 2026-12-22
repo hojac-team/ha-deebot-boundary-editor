@@ -1,0 +1,17 @@
+{
+  "title": "DEEBOT Boundary Editor",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Select your locally connected DEEBOT",
+        "description": "A loaded Ecovacs integration configured with a local Bumper REST URL, an enabled DEEBOT 900 map image and an ls1ok3 device are required.",
+        "data": {"vacuum_entity": "Vacuum"}
+      }
+    },
+    "error": {"device_unavailable": "The selected vacuum or map is no longer available."},
+    "abort": {
+      "no_supported_device": "No supported self-hosted DEEBOT 900 with an enabled map was found.",
+      "already_configured": "The boundary editor is already configured."
+    }
+  }
+}
