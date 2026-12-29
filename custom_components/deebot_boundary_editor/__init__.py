@@ -20,7 +20,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 
 from .protocol import (coordinates, revision, same_shapes, set_xml, room_polygon, room_segments,
-                       clean_xml, clean_matches)
+                       clean_xml, clean_matches, quiet_settings, quiet_time_xml, quiet_switch_xml, native_schedules)
 from .context import DOMAIN, CARD_URL, resolve
 from .access import editor_access
 
@@ -35,6 +35,7 @@ class Editor:
         self.lock = asyncio.Lock()
         self.last_clean_attempt = None
         self.store = Store(hass, 1, DOMAIN + ".backup", private=True, atomic_writes=True)
+        self.quiet_store = Store(hass, 1, DOMAIN + ".quiet_backup." + entry_id, private=True, atomic_writes=True)
         self.session = async_get_clientsession(hass)
     def context(self):
         entry, controller, device, image, base = resolve(self.hass, self.cfg["vacuum_entity"])
@@ -66,6 +67,67 @@ class Editor:
         if result.tag != "ctl" or result.get("ret") != "ok":
             raise ValueError(f"{name}: Roboter meldet keinen Erfolg.")
         return result
+
+    async def read_quiet(self):
+        block = await self.command("GetBlockTime", ET.Element("ctl"))
+        switch = await self.command("GetOnOff", ET.Element("ctl", {"t": "b"}))
+        return quiet_settings(block, switch)
+
+    async def get_settings(self):
+        """Isolate failures: an unsupported timetable must not hide DND."""
+        async with self.lock:
+            result = {"quiet": None, "quiet_revision": None, "schedules": None,
+                      "quiet_error": None, "schedule_error": None}
+            try:
+                quiet = await self.read_quiet()
+                result.update(quiet=quiet, quiet_revision=revision(quiet))
+            except Exception:
+                result["quiet_error"] = "Sperrzeit konnte nicht eindeutig gelesen werden."
+            try:
+                result["schedules"] = native_schedules(await self.command("GetSched", ET.Element("ctl")))
+            except Exception:
+                result["schedule_error"] = "Zeitpläne konnten nicht eindeutig gelesen werden."
+            return result
+
+    def require_settings_ready(self):
+        state = self.hass.states.get(self.cfg["vacuum_entity"])
+        if not state or state.state != "docked":
+            raise ValueError("Sperrzeit nur bei angedocktem DEEBOT ändern.")
+        if self.last_clean_attempt is not None and time.monotonic() - self.last_clean_attempt < 20:
+            raise ValueError("Reinigungsstart gerade versucht. Roboterstatus prüfen.")
+
+    async def save_quiet(self, expected, *, start=None, end=None, enabled=None):
+        # Exactly one hardware-tested command per user action; no speculative schedule writes.
+        if enabled is None:
+            name, xml = "SetBlockTime", quiet_time_xml(start, end)
+        elif start is None and end is None:
+            name, xml = "SetOnOff", quiet_switch_xml(enabled)
+        else:
+            raise ValueError("Uhrzeit und Aktivierung getrennt ändern.")
+        async with self.lock:
+            self.require_settings_ready()
+            before = await self.read_quiet()
+            if revision(before) != expected:
+                raise ValueError("Sperrzeit wurde zwischenzeitlich geändert. Aktualisieren.")
+            target = {**before, **({"start": start, "end": end} if enabled is None else {"enabled": enabled})}
+            if before == target:
+                return {"quiet": before, "quiet_revision": revision(before), "warning": None}
+            history = (await self.quiet_store.async_load() or {}).get("history", [])
+            await self.quiet_store.async_save({"history": (history + [{"at": datetime.now(UTC).isoformat(), **before}])[-20:]})
+            self.require_settings_ready()
+            warning = None
+            try:
+                await self.command(name, xml)
+            except Exception:
+                warning = "Schreibantwort unklar; Rückleseprüfung erfolgreich."
+            await asyncio.sleep(2)
+            try:
+                after = await self.read_quiet()
+            except Exception as err:
+                raise ValueError("Sperrzeitstatus unklar. Nicht erneut schreiben; aktualisieren und prüfen.") from err
+            if after != target:
+                raise ValueError("Rückleseprüfung abweichend. Aktualisieren und prüfen; Sicherung vorhanden.")
+            return {"quiet": after, "quiet_revision": revision(after), "warning": warning}
 
     async def read(self):
         info = await self.command("GetMapSet", ET.Element("ctl", {"tp": "vw"}))
@@ -259,6 +321,9 @@ async def async_setup(hass: HomeAssistant, config):
     websocket_api.async_register_command(hass, ws_save)
     websocket_api.async_register_command(hass, ws_rooms)
     websocket_api.async_register_command(hass, ws_clean)
+    websocket_api.async_register_command(hass, ws_settings)
+    websocket_api.async_register_command(hass, ws_quiet_save)
+    websocket_api.async_register_command(hass, ws_quiet_toggle)
     return True
 
 
@@ -298,6 +363,7 @@ async def respond(hass, connection, msg, func, required="read"):
                 "read": "Keine Leseberechtigung für DEEBOT und Kartenentität.",
                 "control": "Keine Steuerungsberechtigung für diesen DEEBOT.",
                 "edit_boundaries": "Nur HA-Administratoren dürfen Sperrflächen ändern.",
+                "edit_settings": "Nur HA-Administratoren dürfen Sperrzeiten ändern.",
             }[required]
             connection.send_error(msg["id"], "unauthorized", message)
             return
@@ -311,7 +377,7 @@ async def respond(hass, connection, msg, func, required="read"):
         if "room_names" in data and not access["room_names"]:
             data["room_names"] = {}
         data["segments_entity"] = access["segments_entity"]
-        data["permissions"] = {key: access[key] for key in ("read", "control", "edit_boundaries")}
+        data["permissions"] = {key: access[key] for key in ("read", "control", "edit_boundaries", "edit_settings")}
         connection.send_result(msg["id"], data)
     except Exception as exc:
         if isinstance(exc, (aiohttp.ClientError, asyncio.TimeoutError)):
@@ -367,3 +433,32 @@ async def ws_clean(hass, connection, msg):
             rectangle=msg.get("rectangle"), room_revision=msg.get("room_revision")
         )
     await respond(hass, connection, msg, clean, required="control")
+
+
+@websocket_api.websocket_command({vol.Required("type"): DOMAIN + "/settings"})
+@websocket_api.async_response
+async def ws_settings(hass, connection, msg):
+    await respond(hass, connection, msg, lambda editor: editor.get_settings())
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/quiet_save",
+    vol.Required("revision"): str,
+    vol.Required("start"): str,
+    vol.Required("end"): str,
+})
+@websocket_api.async_response
+async def ws_quiet_save(hass, connection, msg):
+    await respond(hass, connection, msg, lambda editor: editor.save_quiet(
+        msg["revision"], start=msg["start"], end=msg["end"]), required="edit_settings")
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/quiet_toggle",
+    vol.Required("revision"): str,
+    vol.Required("enabled"): bool,
+})
+@websocket_api.async_response
+async def ws_quiet_toggle(hass, connection, msg):
+    await respond(hass, connection, msg, lambda editor: editor.save_quiet(
+        msg["revision"], enabled=msg["enabled"]), required="edit_settings")

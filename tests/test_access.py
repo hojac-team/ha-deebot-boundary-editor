@@ -13,7 +13,7 @@ ns = {"POLICY_READ": "read", "POLICY_CONTROL": "control"}
 exec(compile(ast.Module(body=access_nodes, type_ignores=[]), "<access>", "exec"), ns)
 editor_access = ns["editor_access"]
 backend = ast.parse((component / "__init__.py").read_text())
-handlers = ["active_editor", "respond", "ws_get", "ws_map", "ws_rooms", "ws_save", "ws_clean"]
+handlers = ["active_editor", "respond", "ws_get", "ws_map", "ws_rooms", "ws_save", "ws_clean", "ws_settings", "ws_quiet_save", "ws_quiet_toggle"]
 nodes = [n for n in backend.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in handlers]
 for n in nodes:
     n.decorator_list = []
@@ -53,6 +53,12 @@ class FakeEditor:
     async def save(self, *args):
         self.calls.append("save")
         return {"saved": True}
+    async def get_settings(self):
+        self.calls.append("settings")
+        return {"schedules": [], "quiet": {"enabled": True}}
+    async def save_quiet(self, *args, **kwargs):
+        self.calls.append("quiet_toggle" if "enabled" in kwargs else "quiet_save")
+        return {"quiet": {"enabled": True}}
     async def clean(self, *args, **kwargs):
         self.calls.append("clean")
         return {"verified": True}
@@ -62,7 +68,7 @@ class AuthorizationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.editor = FakeEditor()
         self.hass = SimpleNamespace(data={"editor": {"editor": self.editor}})
-        self.msg = {"id": 1, "revision": "test", "map_id": "1", "shapes": [], "room_id": "0"}
+        self.msg = {"id": 1, "revision": "test", "map_id": "1", "shapes": [], "room_id": "0", "start": "22:00", "end": "07:00", "enabled": False}
 
     async def call(self, kind, user):
         con = Connection(user)
@@ -70,24 +76,25 @@ class AuthorizationTests(unittest.IsolatedAsyncioTestCase):
         return con
 
     async def test_admin_can_access_every_operation(self):
-        for kind in ("get", "map", "rooms", "clean", "save"):
+        for kind in ("get", "map", "rooms", "clean", "save", "settings", "quiet_save", "quiet_toggle"):
             con = await self.call(kind, User(admin=True))
             self.assertIsNone(con.error)
-            self.assertEqual(con.result["permissions"], {"read": True, "control": True, "edit_boundaries": True})
-        self.assertEqual(self.editor.calls, ["get", "map", "rooms", "clean", "save"])
+            self.assertEqual(con.result["permissions"], {"read": True, "control": True, "edit_boundaries": True, "edit_settings": True})
+        self.assertEqual(self.editor.calls, ["get", "map", "rooms", "clean", "save", "settings", "quiet_save", "quiet_toggle"])
 
     async def test_normal_user_can_read_and_clean_but_cannot_write(self):
-        for kind in ("get", "map", "rooms", "clean"):
+        for kind in ("get", "map", "rooms", "clean", "settings"):
             con = await self.call(kind, User())
             self.assertIsNone(con.error)
-            self.assertEqual(con.result["permissions"], {"read": True, "control": True, "edit_boundaries": False})
-        con = await self.call("save", User())
-        self.assertEqual(con.error[1], "unauthorized")
-        self.assertEqual(self.editor.calls, ["get", "map", "rooms", "clean"])
+            self.assertEqual(con.result["permissions"], {"read": True, "control": True, "edit_boundaries": False, "edit_settings": False})
+        for kind in ("save", "quiet_save", "quiet_toggle"):
+            con = await self.call(kind, User())
+            self.assertEqual(con.error[1], "unauthorized")
+        self.assertEqual(self.editor.calls, ["get", "map", "rooms", "clean", "settings"])
 
     async def test_map_permission_missing_blocks_all_endpoints(self):
         for denied in (("vacuum.original", "read"), ("image.map", "read")):
-            for kind in ("get", "map", "rooms", "clean", "save"):
+            for kind in ("get", "map", "rooms", "clean", "save", "settings", "quiet_save", "quiet_toggle"):
                 con = await self.call(kind, User(denied=[denied]))
                 self.assertEqual(con.error[1], "unauthorized")
                 self.assertIsNone(con.result)
@@ -95,14 +102,14 @@ class AuthorizationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_read_only_user_cannot_control_or_save(self):
         viewer = User(denied=[("vacuum.original", "control")])
-        for kind in ("get", "map", "rooms"):
+        for kind in ("get", "map", "rooms", "settings"):
             con = await self.call(kind, viewer)
-            self.assertEqual(con.result["permissions"], {"read": True, "control": False, "edit_boundaries": False})
+            self.assertEqual(con.result["permissions"], {"read": True, "control": False, "edit_boundaries": False, "edit_settings": False})
             self.assertIsNone(con.result["segments_entity"])
-        for kind in ("clean", "save"):
+        for kind in ("clean", "save", "quiet_save", "quiet_toggle"):
             con = await self.call(kind, viewer)
             self.assertEqual(con.error[1], "unauthorized")
-        self.assertEqual(self.editor.calls, ["get", "map", "rooms"])
+        self.assertEqual(self.editor.calls, ["get", "map", "rooms", "settings"])
 
     async def test_companion_restrictions_filter_details_and_names(self):
         user = User(denied=[("vacuum.rooms", "read")])
@@ -126,7 +133,7 @@ class AuthorizationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.editor.calls, ["get"])
 
     async def test_client_cannot_inject_capability(self):
-        self.msg["permissions"] = {"read": True, "control": True, "edit_boundaries": True}
+        self.msg["permissions"] = {"read": True, "control": True, "edit_boundaries": True, "edit_settings": True}
         con = await self.call("save", User())
         self.assertEqual(con.error[1], "unauthorized")
         self.assertEqual(self.editor.calls, [])

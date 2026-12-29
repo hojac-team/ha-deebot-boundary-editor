@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0-alpha.1 – native quiet hours and schedule display
+
+- Add a dedicated **Zeitpläne** tab with native DND start/end and enable state, plus a read-only list of robot-side cleaning schedules.
+- DND time and switch commands were verified on a physical DEEBOT 900 by writing, reading back, restoring and verifying the original values. The packaged controls use one write per action, with HA permission, docked-state and stale-revision checks, private pre-write backup and full readback.
+- Existing robot schedules remain unchanged: two `ModSched` payload variants were rejected by the tested firmware. No native schedule write or HA-managed schedule is exposed. Partial weekday bitmasks are displayed without guessing their weekday order.
+- DND is a native robot setting, not a global HA block on manual/automatic cleaning actions; its behavior in every cleaning mode has not been validated.
+- Local Python and JavaScript mock tests cover new protocol, authorization, readback and UI behavior. Live HA testing of the packaged changes is pending.
+
 ## 0.2.0-alpha.4 – user and administrator permissions
 
 - Normal authorized HA users may view maps, inspect rooms and control cleaning. Read-only users cannot initiate cleaning.

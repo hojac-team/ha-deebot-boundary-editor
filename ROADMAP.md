@@ -18,12 +18,18 @@
 - [x] Role-aware dashboard with HA read/control permissions and administrator-only boundary writes (alpha.4, mock-tested).
 - [ ] Validate ordinary-user tablet access, native HA area assignment and room cleaning on hardware, including map-refinement behavior.
 - [ ] Named persistent rectangle presets; multi-room selection and multiple passes after hardware validation.
-- [ ] Read native robot scheduling and do-not-disturb settings before implementing HA-managed schedules.
-- [ ] Weekday/time schedules for full cleaning and mapped rooms; separate quiet-time start restrictions, optional manual override, and explicit handling of existing robot-side schedules.
 - [ ] Review any remaining fan-speed and locate controls in the card.
 - [ ] Zoom, pan and full-screen editor.
 
-## 0.3 – backup and coordinates
+## 0.3 – native quiet hours and schedules
+- [x] Read native robot schedules and DND settings on a physical DEEBOT 900.
+- [x] Verify native DND time changes and on/off switching with readback and restoration.
+- [x] Add read-only schedule list and administrator-only DND controls with revision checks, backup and readback (alpha.1; mock tested).
+- [ ] Live HA test of the packaged DND and schedule tab, including ordinary-user access and behavior across cleaning modes.
+- [ ] Research exact legacy native schedule-write payloads and weekday bit order; two `ModSched` variants rejected.
+- [ ] Weekday/time schedules for full cleaning and mapped rooms, with explicit handling of existing native schedules to avoid duplicate jobs; evaluate quiet-time enforcement separately.
+
+## Later – backup and coordinates
 - Backup export/import and preview before restore.
 - Optional coordinate input and Home Assistant actions with explicit write safeguards.
 - Investigate safe behavior for an empty boundary list.

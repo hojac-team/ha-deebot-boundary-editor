@@ -104,3 +104,71 @@ def clean_matches(response, request):
         return len(numbers) == 4 and numbers == [float(n) for n in expected.get("p", "").split(",")] and actual.get("deep") == "1"
     except ValueError:
         return False
+
+
+def _decimal(value, maximum):
+    if not isinstance(value, str) or not value.isascii() or not value.isdecimal() or len(value) > 2:
+        raise ValueError("Ungültiger Zeitwert.")
+    number = int(value)
+    if not 0 <= number <= maximum:
+        raise ValueError("Ungültiger Zeitwert.")
+    return number
+
+
+def _format_time(hour, minute):
+    return f"{_decimal(hour, 23):02d}:{_decimal(minute, 59):02d}"
+
+
+def validate_time(value):
+    if not isinstance(value, str) or len(value) != 5 or value[2] != ":":
+        raise ValueError("Uhrzeit im Format HH:MM erforderlich.")
+    if _format_time(value[:2], value[3:]) != value:
+        raise ValueError("Uhrzeit im Format HH:MM erforderlich.")
+    return value
+
+
+def quiet_settings(block, switch):
+    """Strictly parse the hardware-tested DND response, not the sleep state."""
+    if len(block) != 1 or block[0].tag != "bt" or len(block[0]) or set(block[0].attrib) != {"sh", "sm", "eh", "em"}:
+        raise ValueError("Unbekannte Sperrzeitstruktur; keine Änderungen möglich.")
+    bt = block[0].attrib
+    if switch.get("on") not in ("0", "1"):
+        raise ValueError("Sperrzeitstatus nicht eindeutig.")
+    return {"start": _format_time(bt["sh"], bt["sm"]),
+            "end": _format_time(bt["eh"], bt["em"]), "enabled": switch.get("on") == "1"}
+
+
+def quiet_time_xml(start, end):
+    validate_time(start)
+    validate_time(end)
+    if start == end:
+        raise ValueError("Beginn und Ende müssen unterschiedlich sein.")
+    root = ET.Element("ctl")
+    ET.SubElement(root, "bt", {"sh": str(int(start[:2])), "sm": str(int(start[3:])),
+                               "eh": str(int(end[:2])), "em": str(int(end[3:]))})
+    return root
+
+
+def quiet_switch_xml(enabled):
+    if type(enabled) is not bool:
+        raise ValueError("Ungültiger Sperrzeitstatus.")
+    return ET.Element("ctl", {"t": "b", "on": "1" if enabled else "0"})
+
+
+def native_schedules(response):
+    """Read only. Do not assign weekdays to the legacy bitmask before testing."""
+    if len(response) > 100 or any(s.tag != "s" for s in response):
+        raise ValueError("Unbekannte Zeitplanstruktur.")
+    result = []
+    for schedule in response:
+        a = schedule.attrib
+        mask = a.get("r", "")
+        on = a.get("o")
+        if len(mask) != 7 or set(mask) - {"0", "1"} or on not in ("0", "1"):
+            raise ValueError("Unbekannte Zeitplanstruktur.")
+        clean = schedule.find("ctl/clean")
+        action = schedule.find("ctl")
+        mode = "auto" if action is not None and action.get("td") == "Clean" and clean is not None and clean.get("type") == "auto" else "unknown"
+        result.append({"time": _format_time(a.get("h"), a.get("m")), "enabled": on == "1",
+                       "repeat": mask, "mode": mode})
+    return sorted(result, key=lambda s: s["time"])

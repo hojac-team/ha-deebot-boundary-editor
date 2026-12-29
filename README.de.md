@@ -1,4 +1,4 @@
-# DEEBOT Sperrflächeneditor – Version 0.2.0-alpha.4
+# DEEBOT Sperrflächeneditor – Version 0.3.0-alpha.1
 
 Diese Erweiterung dient zur lokalen Bearbeitung von Sperrflächen des DEEBOT 900 (Modell-ID `ls1ok3`) über Bumper und die native Ecovacs-Integration in Home Assistant. Sie verändert weder Bumper noch die offizielle Integration.
 
@@ -8,7 +8,7 @@ Diese Erweiterung dient zur lokalen Bearbeitung von Sperrflächen des DEEBOT 900
 2. `https://github.com/hojac-team/ha-deebot-boundary-editor` mit Kategorie **Integration** hinzufügen.
 3. Integration herunterladen und HA-Core neu starten.
 4. Einstellungen → Geräte & Dienste → Integration hinzufügen → **DEEBOT Boundary Editor**. Den vorhandenen Ecovacs-Sauger auswählen. Voraussetzung ist eine funktionierende lokal konfigurierte Ecovacs-Integration (HTTP-REST-Adresse von Bumper), eine aktivierte Kartenentität und Modell `ls1ok3`. Gerätespezifische Zugangsdaten müssen nicht erneut eingegeben werden.
-5. Einstellungen → Dashboards → Ressourcen → Ressource hinzufügen (ggf. erweiterten Modus im Benutzerprofil aktivieren). URL: `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.2.0-alpha.4`, Typ: JavaScript-Modul.
+5. Einstellungen → Dashboards → Ressourcen → Ressource hinzufügen (ggf. erweiterten Modus im Benutzerprofil aktivieren). URL: `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.3.0-alpha.1`, Typ: JavaScript-Modul.
 6. Im gewünschten Dashboard eine manuelle Karte hinzufügen:
 
 ```yaml
@@ -29,7 +29,7 @@ In **Räume** werden die vom DEEBOT gelieferten Raumumrisse farbig dargestellt. 
 
 Der Roboter muss angedockt sein. Vor dem Start werden Karten- und Sperrflächenrevision (bei Raumauswahl zusätzlich die Raumrevision) geprüft. Der Zielmodus wird durch `GetCleanState` kontrolliert. Bei unklarer Rückmeldung den Roboter beobachten, nicht blind erneut starten. **Zur Station** nutzt die native HA-Aktion.
 
-Die XML-Befehle wurden am DEEBOT 900 inklusive Rückkehr zur Station praktisch getestet. Die erste Paketversion mit grafischer Bedienung wurde im laufenden HA getestet. Die allgemeinen Steuerungsschaltflächen und die neue HA-Raumentität in alpha.3 müssen noch im laufenden HA geprüft werden. Zunächst werden je ein Raum oder Rechteck und ein Durchgang unterstützt. Gespeicherte Rechteckflächen, mehrere Räume, weitere Durchgänge, Zeitpläne und Zoom folgen erst nach Prüfung.
+Die XML-Befehle wurden am DEEBOT 900 inklusive Rückkehr zur Station praktisch getestet. Die erste Paketversion mit grafischer Bedienung wurde im laufenden HA getestet. Die allgemeinen Steuerungsschaltflächen und die neue HA-Raumentität in alpha.3 müssen noch im laufenden HA geprüft werden. Zunächst werden je ein Raum oder Rechteck und ein Durchgang unterstützt. Gespeicherte Rechteckflächen, mehrere Räume, weitere Durchgänge, die Bearbeitung von Zeitplänen und Zoom folgen erst nach Prüfung.
 
 ## Benutzerberechtigungen (alpha.4)
 
@@ -39,10 +39,20 @@ Die XML-Befehle wurden am DEEBOT 900 inklusive Rückkehr zur Station praktisch g
 | Gesamtreinigung, Raum und Rechteck reinigen | Ja | Ja |
 | Roboter steuern | Ja | Ja |
 | Sperrflächen ändern | Nein | Ja |
+| Sperrzeit und Zeitpläne anzeigen | Ja | Ja |
+| Sperrzeit verändern | Nein | Ja |
 | Native HA-Raumzuordnung konfigurieren | Nein | Ja |
 
 *Jeweils bei entsprechender HA-Entitätsberechtigung. Zum Anzeigen müssen die native Staubsaugerentität und die Kartenbildentität lesbar sein. Zur Reinigung ist zusätzlich die Steuerungsberechtigung für den nativen Sauger nötig. Wer nur Leserechte hat, sieht die Karte und Räume, aber kann keine Reinigung starten. Für den Detaildialog sind zusätzlich Rechte für die neue Raumentität erforderlich. Die Bearbeitungswerkzeuge sind bei Nicht-Administratoren ausgeblendet. Der Server prüft jeden WebSocket-Aufruf separat und blockiert direkte unberechtigte Schreibversuche. Die Regelung gilt für diese Integration; separat angebotene Aktionen anderer Integrationen werden dadurch nicht eingeschränkt.
 
+
+## Sperrzeiten und Zeitpläne (0.3-Vorschau)
+
+Der Reiter **Zeitpläne** zeigt die direkt im DEEBOT gespeicherte Sperrzeit (Beginn, Ende, aktiviert/deaktiviert) und die nativen Reinigungszeitpläne. Administratoren mit Steuerungsberechtigung können die Uhrzeiten speichern (auch über Mitternacht) oder separat die Sperrzeit aktivieren/deaktivieren. Der Roboter muss angedockt sein. Vor dem Schreiben wird der aktuelle Stand verglichen und privat gesichert; anschließend werden beide Uhrzeiten und der Schaltzustand erneut gelesen. Bis zu 20 Sicherungen pro Konfiguration bleiben in `.storage/deebot_boundary_editor.quiet_backup.<entry_id>`. Bei unklarer Rückmeldung zuerst aktualisieren und prüfen. Normale berechtigte Nutzer erhalten Lesezugriff.
+
+`GetBlockTime`, `SetBlockTime`, `GetOnOff` und `SetOnOff` (Typ `b`) wurden am DEEBOT 900 praktisch geprüft: Werte ändern, zurücklesen, wiederherstellen und erneut prüfen. Die neue Paketversion muss noch im laufenden Home Assistant getestet werden. Die Sperrzeit ist eine Einstellung des Roboters; die Integration sperrt nicht selbst andere HA-Aktionen oder manuelle Starts. Das Verhalten der Sperrzeit in allen Reinigungsmodi ist noch nicht geprüft.
+
+**Native Zeitpläne bleiben schreibgeschützt.** `GetSched` funktioniert, zwei getestete `ModSched`-Varianten wurden abgelehnt. Kein Zeitplan wird angelegt, gelöscht oder geändert. Täglich (`1111111`) und keine Wiederholungstage (`0000000`) werden verständlich angezeigt; andere Wochentagsmasken bleiben als Bitfolge sichtbar, bis ihre Zuordnung geprüft ist. HA-eigene Zeitpläne folgen erst, wenn bestehende Roboterzeitpläne konfliktfrei berücksichtigt werden können.
 
 ## Native HA-Raumzuordnung (ab alpha.3)
 
@@ -66,7 +76,7 @@ data:
 
 **Noch experimentell:** Je Auftrag ist genau ein Raum mit einem Durchgang erlaubt, mehrere Segmente werden vor dem Senden abgelehnt. Die Raum-ID enthält einen Fingerabdruck des Umrisses. Bei veränderter Karte oder normaler Verfeinerung eines Raumumrisses muss die Zuordnung ggf. erneut gespeichert werden. So wird eine versehentliche Reinigung eines anderen Raums vermieden. Die Sperrflächen bleiben unverändert. Die HA-Entität und Zuordnung müssen noch am laufenden HA erprobt werden; vorhandene Ecovacs-Bedienung und Karteneditor bleiben verfügbar.
 
-Zeitpläne und Sperrzeiten sind ein separater Entwicklungsschritt und werden noch nicht von der Integration erzwungen.
+Die Raumzuordnung verändert keine Roboter-Zeitpläne und erzwingt keine Sperrzeiten für andere HA-Aktionen.
 
 
 ## Nutzung

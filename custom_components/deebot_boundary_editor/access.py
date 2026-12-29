@@ -21,6 +21,7 @@ def editor_access(user, editor):
         "read": read,
         "control": control,
         "edit_boundaries": bool(control and user.is_admin),
+        "edit_settings": bool(control and user.is_admin),
         "segments_entity": companion if details else None,
         "room_names": companion_read,
     }
