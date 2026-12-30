@@ -1,4 +1,4 @@
-"""Synthetic legacy DND responses, native schedules (read only) and guarded writes."""
+"""Synthetic legacy DND responses, native schedules and guarded writes."""
 import ast
 import asyncio
 from datetime import datetime, UTC
@@ -17,7 +17,7 @@ tree = ast.parse((component / "__init__.py").read_text())
 editor = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Editor")
 async def no_sleep(n): pass
 ns = {"asyncio": SimpleNamespace(sleep=no_sleep), "time": time, "ET": ET, "datetime": datetime, "UTC": UTC,
-      **{key: getattr(p, key) for key in ("revision", "quiet_settings", "quiet_time_xml", "quiet_switch_xml", "native_schedules")}}
+      **{key: getattr(p, key) for key in ("revision", "quiet_settings", "quiet_time_xml", "quiet_switch_xml", "native_schedules", "schedule_records", "schedule_view", "schedule_revision", "schedule_plan", "schedules_match")}}
 exec(compile(ast.Module(body=[editor], type_ignores=[]), "<editor>", "exec"), ns)
 Editor = ns["Editor"]
 
@@ -44,8 +44,8 @@ class ProtocolTests(unittest.TestCase):
     def test_schedules(self):
         response = xml("<ctl ret='ok'><s n='synthetic-1' o='1' h='9' m='7' r='1111111' f='q'><ctl td='Clean'><clean type='auto'/></ctl></s><s n='synthetic-2' o='0' h='12' m='40' r='1000000' f='p'><ctl td='Clean'><clean type='other'/></ctl></s></ctl>")
         self.assertEqual(p.native_schedules(response), [
-          {"time": "09:07", "enabled": True, "repeat": "1111111", "mode": "auto"},
-          {"time": "12:40", "enabled": False, "repeat": "1000000", "mode": "unknown"}])
+          {"id":"synthetic-1", "time": "09:07", "enabled": True, "repeat": "1111111", "mode": "auto", "editable":True},
+          {"id":"synthetic-2", "time": "12:40", "enabled": False, "repeat": "1000000", "mode": "unknown", "editable":False}])
         self.assertEqual(p.native_schedules(xml("<ctl ret='ok'/>")), [])
         with self.assertRaises(ValueError): p.native_schedules(xml("<ctl><s o='1' h='9' m='7' r='abc'/></ctl>"))
 

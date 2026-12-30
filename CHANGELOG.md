@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0-alpha.2 – native weekly schedule editor
+
+- Create disabled weekly full-clean schedules, edit time and weekdays, enable/disable, and delete individual schedules on the robot. The Sunday-first weekday mask and exact XML commands were confirmed from the legacy protocol and verified on a physical DEEBOT 900 with ARM firmware 2.1.3.
+- The complete add/enable/disable/delete hardware test preserved existing schedules; alpha.1 also displayed an additional disabled native schedule and successfully edited DND in live HA.
+- Admin/control authorization, docked state, stale-list guard, private per-entry XML backups, and full-list verification; ignore robot-managed field `f` only on the changed target. No automatic retries or HA-created timers.
+- Unknown schedule formats remain read-only. New schedules start disabled; scheduled room cleaning and creation/activation of one-shot timers are deferred.
+- Python and JavaScript mock tests cover all four operations, failure paths and UI permissions. Packaged alpha.2 live HA verification remains pending.
+
 ## 0.3.0-alpha.1 – native quiet hours and schedule display
 
 - Add a dedicated **Zeitpläne** tab with native DND start/end and enable state, plus a read-only list of robot-side cleaning schedules.

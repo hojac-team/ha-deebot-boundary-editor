@@ -25,9 +25,12 @@
 - [x] Read native robot schedules and DND settings on a physical DEEBOT 900.
 - [x] Verify native DND time changes and on/off switching with readback and restoration.
 - [x] Add read-only schedule list and administrator-only DND controls with revision checks, backup and readback (alpha.1; mock tested).
-- [ ] Live HA test of the packaged DND and schedule tab, including ordinary-user access and behavior across cleaning modes.
-- [ ] Research exact legacy native schedule-write payloads and weekday bit order; two `ModSched` variants rejected.
-- [ ] Weekday/time schedules for full cleaning and mapped rooms, with explicit handling of existing native schedules to avoid duplicate jobs; evaluate quiet-time enforcement separately.
+- [x] Live HA test of the alpha.1 DND and schedule tab; a second disabled native timer was displayed.
+- [ ] Validate ordinary-user access to settings and DND behavior across cleaning modes.
+- [x] Exact legacy native schedule payloads, Sunday-first bit order and full create/modify/enable/disable/delete hardware verification.
+- [x] Native weekly full-clean schedule editor (alpha.2; mock-tested, live HA card validation pending).
+- [ ] Test the packaged alpha.2 controls on HA; verify behavior at a scheduled start.
+- [ ] Scheduled room cleaning with safe treatment of changing room IDs, and one-time schedules; evaluate quiet-time enforcement separately.
 
 ## Later – backup and coordinates
 - Backup export/import and preview before restore.

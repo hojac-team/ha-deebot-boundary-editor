@@ -1,6 +1,6 @@
 # DEEBOT Boundary Editor
 
-**Version 0.3.0-alpha.1 — experimental cleaning-map and quiet-hours preview**
+**Version 0.3.0-alpha.2 — experimental cleaning-map, quiet-hours and native schedule editor**
 
 A local Home Assistant integration and interactive dashboard card for virtual boundaries, room cleaning, custom rectangle cleaning and native quiet hours on an Ecovacs DEEBOT 900 using Bumper. The native Ecovacs integration remains unchanged.
 
@@ -22,7 +22,7 @@ The first end-to-end desktop test on a physical DEEBOT 900 confirmed installatio
 3. Download the integration from the available default branch/version. Restart Home Assistant Core.
 4. Go to Settings → Devices & services → Add integration → **DEEBOT Boundary Editor**. Select the existing locally connected Ecovacs vacuum. The plugin obtains the current local connection details from the installed Ecovacs controller; it does not ask for your Ecovacs password.
 5. In Settings → Dashboards → Resources (enable Advanced mode if necessary), add this JavaScript module:
-   `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.3.0-alpha.1`
+   `/deebot_boundary_editor/deebot-boundary-editor-card.js?v=0.3.0-alpha.2`
 6. Add a manual dashboard card:
 
 ```yaml
@@ -45,20 +45,22 @@ The legacy DEEBOT 900 reports room outlines via XML `GetMapSet` / `PullM` with t
 
 Select **Räume** to load and color the existing room polygons, then choose one and confirm **Reinigen**. Select **Rechteck** to draw a temporary green cleaning rectangle and confirm **Reinigen**. Cleaning does not write or remove virtual boundaries. Only a docked robot can be started from this card; the existing boundary revision and, for room cleaning, the room revision are checked first. If a start is uncertain, observe the robot and do not retry blindly. **Zur Station** uses the native HA return action.
 
-The direct XML commands were tested on the physical DEEBOT 900, including return to dock. The first preview's packaged UI has now been tested on HA: room polygons rendered, room and rectangle commands worked, and a remote room was reached where accessible. The common robot control panel and alpha.3 companion entity still need real-HA validation. This preview supports exactly one room or rectangle and one cleaning pass. Saved custom rectangle presets, multiple room selection, additional passes, schedule editing and map zoom remain future work.
+The direct XML commands were tested on the physical DEEBOT 900, including return to dock. The first preview's packaged UI has now been tested on HA: room polygons rendered, room and rectangle commands worked, and a remote room was reached where accessible. The common robot control panel and alpha.3 companion entity still need real-HA validation. This preview supports exactly one room or rectangle and one cleaning pass. Saved custom rectangle presets, multiple room selection, additional passes and map zoom remain future work.
 
 ## Dashboard permissions (alpha.4)
 
-An ordinary Home Assistant user can view the map and room outlines if both the native vacuum and map image entities are readable. Users with control permission on the native vacuum can start full, single-room and rectangle cleaning and use normal robot controls. Boundary and quiet-hour editing are reserved for administrators; the tools are hidden for other users. Read-only users can inspect rooms but cannot start cleaning. The Details popup requires access to the companion vacuum as well. Every local WebSocket request is checked on the server; changing the card or calling the save endpoint manually does not grant permission. The native HA room-mapping configuration remains administrator-only. This only governs this integration, not commands exposed separately by Ecovacs or other integrations.
+An ordinary Home Assistant user can view the map and room outlines if both the native vacuum and map image entities are readable. Users with control permission on the native vacuum can start full, single-room and rectangle cleaning and use normal robot controls. Boundary, schedule and quiet-hour editing are reserved for administrators; the tools are hidden for other users. Read-only users can inspect rooms but cannot start cleaning. The Details popup requires access to the companion vacuum as well. Every local WebSocket request is checked on the server; changing the card or calling the save endpoint manually does not grant permission. The native HA room-mapping configuration remains administrator-only. This only governs this integration, not commands exposed separately by Ecovacs or other integrations.
 
 
-## Native quiet hours and schedule display (0.3 preview)
+## Native quiet hours and schedule management (0.3 preview)
 
 Open **Zeitpläne** to read the robot's existing DND configuration and native cleaning schedules. The two settings are fetched independently. An administrator with control permission may edit start/end times (overnight intervals are supported), save the time pair, or separately enable/disable DND while the robot is docked. Updates are confirmed by reading both times and the enable state back from the robot. Changes require a fresh revision and a private pre-write backup (up to 20 snapshots per config entry in `.storage/deebot_boundary_editor.quiet_backup.<entry_id>`). If a write cannot be verified, refresh and check the existing settings before retrying. Normal authorized users can view but not change the settings.
 
-The local XML commands `GetBlockTime`, `SetBlockTime`, `GetOnOff` and `SetOnOff` (type `b`) have been verified on one physical DEEBOT 900 by changing and restoring the original settings. The packaged controls still require live HA validation. No external service or cloud is used. DND is a robot setting; this card does not enforce it against manual starts or actions from other integrations. Its effects across cleaning modes have not been tested.
+The local XML commands `GetBlockTime`, `SetBlockTime`, `GetOnOff` and `SetOnOff` (type `b`) have been verified on one physical DEEBOT 900 by changing and restoring the original settings. The packaged alpha.1 DND controls have also been confirmed on the physical installation. No external service or cloud is used. DND is a robot setting; this card does not enforce it against manual starts or actions from other integrations. Its effects across cleaning modes have not been tested.
 
-**Native schedules are read-only.** `GetSched` was confirmed, but two `ModSched` payload variants were rejected. Schedule creation, editing and deletion are unavailable; existing schedules are not changed. The `1111111` mask is shown as daily, `0000000` as no repeat days, and other masks are shown as raw seven-bit masks pending weekday-order validation. HA-managed schedules are postponed to avoid duplicate jobs with existing robot timers.
+**Native schedule management (alpha.2).** Administrators can create weekly full-clean schedules, select their time and weekdays, edit, activate/deactivate, and delete individual schedules while docked. New schedules start disabled. Up to ten schedules are supported by this preview; use the robot's local time. The weekday mask begins on Sunday, and the card displays days in Monday–Sunday order. Existing schedules with unrecognized cleaning modes or extra XML fields remain read-only. Schedules with no repeat days can be displayed, disabled or deleted if their format is supported, but not created or enabled here.
+
+The exact legacy `AddSched`, `ModSched` and `DelSched` XML requests were verified on a physical DEEBOT 900 (ARM firmware 2.1.3), including a full create/enable/disable/delete cycle with existing schedules retained. Each operation checks a fresh list revision and stores the original XML in a separate private backup (up to 20 snapshots at `.storage/deebot_boundary_editor.schedule_backup.<entry_id>`). The complete list is read back: the requested target must match and other entries must not change. Only the robot-managed `f` attribute on the changed target may vary. Uncertain writes are never automatically repeated. No HA timers are created, and no existing timer is changed during installation. Scheduled room cleaning and one-time timers are deferred; live testing of the alpha.2 card is pending.
 
 ## Native Home Assistant room mapping (from alpha.3)
 

@@ -155,20 +155,144 @@ def quiet_switch_xml(enabled):
     return ET.Element("ctl", {"t": "b", "on": "1" if enabled else "0"})
 
 
-def native_schedules(response):
-    """Read only. Do not assign weekdays to the legacy bitmask before testing."""
-    if len(response) > 100 or any(s.tag != "s" for s in response):
+# The DE5G XML protocol uses Sunday as the first bit (verified from the app).
+SCHEDULE_LIMIT = 10
+
+def schedule_records(response):
+    """Keep the original XML nodes, including unrecognized schedules."""
+    if response.tag != "ctl" or len(response) > 100 or any(s.tag != "s" for s in response):
         raise ValueError("Unbekannte Zeitplanstruktur.")
+    records = {}
+    for s in response:
+        a = s.attrib
+        sid, mask, on = a.get("n"), a.get("r", ""), a.get("o")
+        if (not sid or len(sid) > 128 or sid in records or len(mask) != 7 or
+                set(mask) - {"0", "1"} or on not in ("0", "1")):
+            raise ValueError("Unbekannte oder doppelte Zeitplanstruktur.")
+        _format_time(a.get("h"), a.get("m"))
+        records[sid] = s
+    return records
+
+
+def schedule_signature(node, *, ignore_f=False):
+    """Compare exact structure except insignificant whitespace and optional target f."""
+    attrs = dict(node.attrib)
+    if ignore_f and node.tag == "s":
+        attrs.pop("f", None)
+    return [node.tag, attrs, (node.text or "").strip(), (node.tail or "").strip(),
+            [schedule_signature(child) for child in node]]
+
+
+def schedule_revision(records):
+    return revision({sid: schedule_signature(node) for sid, node in records.items()})
+
+
+def _schedule_editable(node):
+    """Only the verified plain auto-clean payload may be reconstructed and written."""
+    a = node.attrib
+    required = {"n", "o", "h", "m", "r"}
+    if set(a) - {"f"} != required or len(node) != 1:
+        return False
+    if not all(c.isascii() and (c.isalnum() or c in "_.-") for c in a["n"]):
+        return False
+    ctl = node[0]
+    if ctl.tag != "ctl" or ctl.attrib != {"td": "Clean"} or len(ctl) != 1:
+        return False
+    clean = ctl[0]
+    return (clean.tag == "clean" and clean.attrib == {"type": "auto"} and not len(clean)
+            and not any((n.text or "").strip() or (n.tail or "").strip() for n in (node, ctl, clean)))
+
+
+def schedule_view(records):
     result = []
-    for schedule in response:
-        a = schedule.attrib
-        mask = a.get("r", "")
-        on = a.get("o")
-        if len(mask) != 7 or set(mask) - {"0", "1"} or on not in ("0", "1"):
-            raise ValueError("Unbekannte Zeitplanstruktur.")
-        clean = schedule.find("ctl/clean")
-        action = schedule.find("ctl")
-        mode = "auto" if action is not None and action.get("td") == "Clean" and clean is not None and clean.get("type") == "auto" else "unknown"
-        result.append({"time": _format_time(a.get("h"), a.get("m")), "enabled": on == "1",
-                       "repeat": mask, "mode": mode})
-    return sorted(result, key=lambda s: s["time"])
+    for sid, s in records.items():
+        a = s.attrib
+        ctl, clean = s.find("ctl"), s.find("ctl/clean")
+        mode = ("auto" if ctl is not None and ctl.get("td") == "Clean" and clean is not None
+                and clean.get("type") == "auto" else "unknown")
+        result.append({"id": sid, "time": _format_time(a["h"], a["m"]),
+                       "enabled": a["o"] == "1", "repeat": a["r"], "mode": mode,
+                       "editable": _schedule_editable(s)})
+    return sorted(result, key=lambda s: (s["time"], s["id"]))
+
+
+def native_schedules(response):
+    return schedule_view(schedule_records(response))
+
+
+def schedule_fields(time_value, repeat):
+    validate_time(time_value)
+    if not isinstance(repeat, str) or len(repeat) != 7 or set(repeat) - {"0", "1"} or repeat == "0000000":
+        raise ValueError("Mindestens einen Wochentag auswählen.")
+    return time_value, repeat
+
+
+def schedule_node(sid, time_value, repeat, enabled):
+    validate_time(time_value)
+    if (not isinstance(sid, str) or not sid or len(sid) > 128 or
+            not all(c.isascii() and (c.isalnum() or c in "_.-") for c in sid) or
+            not isinstance(repeat, str) or len(repeat) != 7 or set(repeat) - {"0", "1"} or
+            type(enabled) is not bool):
+        raise ValueError("Ungültiger Zeitplan.")
+    s = ET.Element("s", {"n": sid, "o": "1" if enabled else "0",
+                         "h": str(int(time_value[:2])), "m": str(int(time_value[3:])), "r": repeat})
+    ET.SubElement(ET.SubElement(s, "ctl", {"td": "Clean"}), "clean", {"type": "auto"})
+    return s
+
+
+def schedule_plan(records, op, *, sid=None, time_value=None, repeat=None, enabled=None, new_id=None):
+    """Generate one hardware-tested command and its expected complete list.
+
+    Never reconstruct/delete an unknown mode. New schedules start disabled;
+    one-time schedules can be disabled/deleted, but not enabled or created here.
+    """
+    target = dict(records)
+    xml = ET.Element("ctl")
+    if op == "create":
+        if sid is not None or enabled is not None or not new_id or new_id in records:
+            raise ValueError("Ungültiger neuer Zeitplan.")
+        if len(records) >= SCHEDULE_LIMIT:
+            raise ValueError("Maximal zehn Zeitpläne werden unterstützt.")
+        schedule_fields(time_value, repeat)
+        new = schedule_node(new_id, time_value, repeat, False)
+        xml.append(new)
+        target[new_id] = new
+        return "AddSched", xml, target, new_id
+    if op not in ("update", "toggle", "delete") or not isinstance(sid, str) or sid not in records:
+        raise ValueError("Zeitplan nicht gefunden. Aktualisieren.")
+    old = records[sid]
+    if not _schedule_editable(old):
+        raise ValueError("Unbekannter Zeitplantyp; nur lesen.")
+    if op == "delete":
+        if any(v is not None for v in (time_value, repeat, enabled)):
+            raise ValueError("Ungültige Löschanfrage.")
+        ET.SubElement(xml, "DelSched", {"n": sid})
+        del target[sid]
+        return "DelSched", xml, target, sid
+    a = old.attrib
+    if op == "toggle":
+        if type(enabled) is not bool or time_value is not None or repeat is not None:
+            raise ValueError("Ungültiger Aktivierungsstatus.")
+        if enabled and a["r"] == "0000000":
+            raise ValueError("Zeitpläne ohne Wiederholung können hier nicht aktiviert werden.")
+        time_value, repeat = _format_time(a["h"], a["m"]), a["r"]
+    else:
+        if enabled is not None:
+            raise ValueError("Aktivierung getrennt ändern.")
+        schedule_fields(time_value, repeat)
+        enabled = a["o"] == "1"
+    new = schedule_node(sid, time_value, repeat, enabled)
+    if (_format_time(a["h"], a["m"]) == time_value and a["r"] == repeat and
+            (a["o"] == "1") == enabled):
+        return None, None, target, sid
+    ET.SubElement(xml, "ModSched", {"n": sid}).append(new)
+    target[sid] = new
+    return "ModSched", xml, target, sid
+
+
+def schedules_match(actual, expected, changed_id):
+    """All other entries must stay byte-structure-equivalent; only target f may vary."""
+    return (set(actual) == set(expected) and all(
+        schedule_signature(actual[sid], ignore_f=(sid == changed_id)) ==
+        schedule_signature(node, ignore_f=(sid == changed_id))
+        for sid, node in expected.items()))

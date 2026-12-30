@@ -20,7 +20,8 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 
 from .protocol import (coordinates, revision, same_shapes, set_xml, room_polygon, room_segments,
-                       clean_xml, clean_matches, quiet_settings, quiet_time_xml, quiet_switch_xml, native_schedules)
+                       clean_xml, clean_matches, quiet_settings, quiet_time_xml, quiet_switch_xml, schedule_records, schedule_view,
+                       schedule_revision, schedule_plan, schedules_match)
 from .context import DOMAIN, CARD_URL, resolve
 from .access import editor_access
 
@@ -36,6 +37,7 @@ class Editor:
         self.last_clean_attempt = None
         self.store = Store(hass, 1, DOMAIN + ".backup", private=True, atomic_writes=True)
         self.quiet_store = Store(hass, 1, DOMAIN + ".quiet_backup." + entry_id, private=True, atomic_writes=True)
+        self.schedule_store = Store(hass, 1, DOMAIN + ".schedule_backup." + entry_id, private=True, atomic_writes=True)
         self.session = async_get_clientsession(hass)
     def context(self):
         entry, controller, device, image, base = resolve(self.hass, self.cfg["vacuum_entity"])
@@ -77,14 +79,14 @@ class Editor:
         """Isolate failures: an unsupported timetable must not hide DND."""
         async with self.lock:
             result = {"quiet": None, "quiet_revision": None, "schedules": None,
-                      "quiet_error": None, "schedule_error": None}
+                      "quiet_error": None, "schedule_error": None, "schedule_revision": None}
             try:
                 quiet = await self.read_quiet()
                 result.update(quiet=quiet, quiet_revision=revision(quiet))
             except Exception:
                 result["quiet_error"] = "Sperrzeit konnte nicht eindeutig gelesen werden."
             try:
-                result["schedules"] = native_schedules(await self.command("GetSched", ET.Element("ctl")))
+                result.update(self.schedule_result(await self.read_schedules()))
             except Exception:
                 result["schedule_error"] = "Zeitpläne konnten nicht eindeutig gelesen werden."
             return result
@@ -92,12 +94,12 @@ class Editor:
     def require_settings_ready(self):
         state = self.hass.states.get(self.cfg["vacuum_entity"])
         if not state or state.state != "docked":
-            raise ValueError("Sperrzeit nur bei angedocktem DEEBOT ändern.")
+            raise ValueError("Einstellungen nur bei angedocktem DEEBOT ändern.")
         if self.last_clean_attempt is not None and time.monotonic() - self.last_clean_attempt < 20:
             raise ValueError("Reinigungsstart gerade versucht. Roboterstatus prüfen.")
 
     async def save_quiet(self, expected, *, start=None, end=None, enabled=None):
-        # Exactly one hardware-tested command per user action; no speculative schedule writes.
+        # Exactly one hardware-tested DND command per user action.
         if enabled is None:
             name, xml = "SetBlockTime", quiet_time_xml(start, end)
         elif start is None and end is None:
@@ -128,6 +130,45 @@ class Editor:
             if after != target:
                 raise ValueError("Rückleseprüfung abweichend. Aktualisieren und prüfen; Sicherung vorhanden.")
             return {"quiet": after, "quiet_revision": revision(after), "warning": warning}
+
+    async def read_schedules(self):
+        return schedule_records(await self.command("GetSched", ET.Element("ctl")))
+
+    def schedule_result(self, records):
+        return {"schedules": schedule_view(records), "schedule_revision": schedule_revision(records),
+                "schedule_error": None}
+
+    async def save_schedule(self, expected, op, *, sid=None, time_value=None, repeat=None, enabled=None):
+        """One targeted write, private backup and comparison of the entire native list."""
+        async with self.lock:
+            self.require_settings_ready()
+            before = await self.read_schedules()
+            if schedule_revision(before) != expected:
+                raise ValueError("Zeitpläne wurden zwischenzeitlich geändert. Aktualisieren.")
+            new_id = str(time.time_ns() // 1_000_000) + "0" if op == "create" else None
+            name, xml, target, changed_id = schedule_plan(
+                before, op, sid=sid, time_value=time_value, repeat=repeat, enabled=enabled, new_id=new_id)
+            if name is None:
+                return {**self.schedule_result(before), "warning": None}
+            history = (await self.schedule_store.async_load() or {}).get("history", [])
+            await self.schedule_store.async_save({"history": (history + [{
+                "at": datetime.now(UTC).isoformat(),
+                "schedules": [ET.tostring(node, encoding="unicode") for node in before.values()],
+            }])[-20:]})
+            self.require_settings_ready()
+            warning = None
+            try:
+                await self.command(name, xml)
+            except Exception:
+                warning = "Schreibantwort unklar; Rückleseprüfung erfolgreich."
+            await asyncio.sleep(2)
+            try:
+                after = await self.read_schedules()
+            except Exception as err:
+                raise ValueError("Zeitplanstatus unklar. Nicht erneut schreiben; aktualisieren und prüfen.") from err
+            if not schedules_match(after, target, changed_id):
+                raise ValueError("Rückleseprüfung abweichend. Aktualisieren und prüfen; Sicherung vorhanden.")
+            return {**self.schedule_result(after), "warning": warning}
 
     async def read(self):
         info = await self.command("GetMapSet", ET.Element("ctl", {"tp": "vw"}))
@@ -324,6 +365,7 @@ async def async_setup(hass: HomeAssistant, config):
     websocket_api.async_register_command(hass, ws_settings)
     websocket_api.async_register_command(hass, ws_quiet_save)
     websocket_api.async_register_command(hass, ws_quiet_toggle)
+    websocket_api.async_register_command(hass, ws_schedule_write)
     return True
 
 
@@ -363,7 +405,7 @@ async def respond(hass, connection, msg, func, required="read"):
                 "read": "Keine Leseberechtigung für DEEBOT und Kartenentität.",
                 "control": "Keine Steuerungsberechtigung für diesen DEEBOT.",
                 "edit_boundaries": "Nur HA-Administratoren dürfen Sperrflächen ändern.",
-                "edit_settings": "Nur HA-Administratoren dürfen Sperrzeiten ändern.",
+                "edit_settings": "Nur HA-Administratoren dürfen Sperrzeiten und Zeitpläne ändern.",
             }[required]
             connection.send_error(msg["id"], "unauthorized", message)
             return
@@ -462,3 +504,18 @@ async def ws_quiet_save(hass, connection, msg):
 async def ws_quiet_toggle(hass, connection, msg):
     await respond(hass, connection, msg, lambda editor: editor.save_quiet(
         msg["revision"], enabled=msg["enabled"]), required="edit_settings")
+
+@websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/schedule_write",
+    vol.Required("revision"): str,
+    vol.Required("op"): vol.In(("create", "update", "toggle", "delete")),
+    vol.Optional("schedule_id"): str,
+    vol.Optional("time"): str,
+    vol.Optional("repeat"): str,
+    vol.Optional("enabled"): bool,
+})
+@websocket_api.async_response
+async def ws_schedule_write(hass, connection, msg):
+    await respond(hass, connection, msg, lambda editor: editor.save_schedule(
+        msg["revision"], msg["op"], sid=msg.get("schedule_id"), time_value=msg.get("time"),
+        repeat=msg.get("repeat"), enabled=msg.get("enabled")), required="edit_settings")

@@ -55,6 +55,9 @@ const robotControls = state => ({
   stop:["cleaning","paused","returning"].includes(state),
   dock:["cleaning","paused","idle","error"].includes(state)
 });
+const weekdayLabels=["So","Mo","Di","Mi","Do","Fr","Sa"];
+const weekdayOrder=[1,2,3,4,5,6,0];
+const repeatLabel=mask=>mask==="1111111"?"Täglich":mask==="0111110"?"Montag–Freitag":mask==="1000001"?"Samstag–Sonntag":mask==="0000000"?"Ohne Wiederholung":weekdayOrder.filter(i=>mask?.[i]==="1").map(i=>weekdayLabels[i]).join(", ");
 const roomColors=["#4ca5ed","#38bca8","#a990ea","#e8b857","#77c184","#ea9676","#63c9db","#d699db"];
 const rectangle = c => c.length===8 && new Set(c.filter((_,i)=>!(i%2))).size===2 && new Set(c.filter((_,i)=>i%2)).size===2;
 
@@ -66,7 +69,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     this.mode="select"; this.busy=false; this.valid=false;
     this.tab="boundaries";this.roomsData=null;this.roomSelected=null;this.area=null;this.startPending=false;
     this.revision=null; this.drag=null; this.rotation=null;
-    this.quiet=null;this.quietRevision=null;this.quietDraft=null;this.schedules=null;this.quietError=null;this.scheduleError=null;
+    this.quiet=null;this.quietRevision=null;this.quietDraft=null;this.schedules=null;this.scheduleRevision=null;this.scheduleDraft=null;this.quietError=null;this.scheduleError=null;
     this.serial=0; this.epoch=0;this.robotPending=false;this.robotRequestState=null;this.robotSequence=0;
     this.permissions={read:false,control:false,edit_boundaries:false,edit_settings:false};
   }
@@ -110,7 +113,9 @@ class DeebotBoundaryEditorCard extends HTMLElement {
   get canEdit(){return this.canControl&&this.permissions.edit_boundaries===true;}
   get canEditSettings(){return this.canControl&&this.permissions.edit_settings===true;}
   get quietDirty(){return !!(this.quiet&&this.quietDraft&&(this.quiet.start!==this.quietDraft.start||this.quiet.end!==this.quietDraft.end));}
-  get quietReady(){return this.canEditSettings&&!!this.quiet&&!!this.quietRevision&&this.docked&&!this.busy&&!this.startPending&&!this.robotPending&&!this.dirty&&!this.drag&&this.tab==="settings";}
+  get quietReady(){return this.canEditSettings&&!!this.quiet&&!!this.quietRevision&&this.docked&&!this.busy&&!this.startPending&&!this.robotPending&&!this.dirty&&!this.drag&&this.tab==="settings"&&!this.scheduleDraft;}
+  get scheduleReady(){return this.canEditSettings&&Array.isArray(this.schedules)&&!!this.scheduleRevision&&this.docked&&!this.busy&&!this.startPending&&!this.robotPending&&!this.dirty&&!this.drag&&!this.quietDirty&&this.tab==="settings";}
+  get scheduleDraftValid(){return !!(this.scheduleDraft&&/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(this.scheduleDraft.time)&&/^[01]{7}$/.test(this.scheduleDraft.repeat)&&this.scheduleDraft.repeat!=="0000000");}
   get quietTimesValid(){const valid=t=>typeof t==="string"&&/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(t);return !!(this.quietDraft&&valid(this.quietDraft.start)&&valid(this.quietDraft.end)&&this.quietDraft.start!==this.quietDraft.end);}
 
   build(){
@@ -160,6 +165,14 @@ class DeebotBoundaryEditorCard extends HTMLElement {
       .native-schedule{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 12px;align-items:start;padding:10px 0;border-top:1px solid var(--divider-color,#444)}
       .native-schedule strong{font-size:18px;font-variant-numeric:tabular-nums;line-height:1.2}
       .native-schedule .settings-note{grid-column:1/-1}
+      .schedule-row-actions{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap;margin-top:3px}
+      .schedule-row-actions button{flex:1;min-width:0}
+      .schedule-form{display:grid;gap:12px;border:1px solid var(--divider-color,#444);border-radius:8px;padding:12px;background:var(--secondary-background-color,#252525)}
+      .schedule-form .quiet-times{grid-template-columns:1fr}
+      .weekday-buttons{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+      .weekday-buttons button{padding:7px 0;font-size:12px;min-width:0;min-height:40px}
+      .weekday-buttons button.active{background:var(--primary-color,#0182ba);color:var(--text-primary-color,#fff);border-color:transparent;font-weight:600}
+      .schedule-form .settings-note{font-size:12px}
       .enabled-state{font-size:12px;font-weight:600;color:var(--secondary-text-color)}
       .enabled-state.on{color:var(--success-color,#43a047)}
       .danger{color:var(--error-color,#f44336)}
@@ -222,9 +235,18 @@ class DeebotBoundaryEditorCard extends HTMLElement {
             <p class="settings-note" id="quietError" hidden></p>
           </section>
           <section class="settings-group" aria-label="Native Zeitpläne">
-            <div class="settings-heading"><h3>Im DEEBOT gespeicherte Zeitpläne</h3><span class="meta">Nur lesen</span></div>
+            <div class="settings-heading"><h3>Im DEEBOT gespeicherte Zeitpläne</h3><span class="meta" id="scheduleCount"></span></div>
             <div id="scheduleList"></div>
-            <p class="settings-note">Die vorhandenen Zeitpläne werden nicht verändert. Das Schreiben ist auf dieser Firmware noch nicht bestätigt.</p>
+            <button id="scheduleAdd" hidden>+ Zeitplan</button>
+            <div id="scheduleForm" class="schedule-form" hidden>
+              <h3 id="scheduleFormTitle">Neuer Zeitplan</h3>
+              <div class="quiet-times"><label>Uhrzeit<input type="time" step="60" id="scheduleTime" aria-label="Reinigungszeit"></label></div>
+              <div><p class="settings-note">Wiederholung</p><div id="scheduleDays" class="weekday-buttons" role="group" aria-label="Wochentage"></div></div>
+              <div class="settings-actions"><button id="scheduleEveryday">Täglich</button><button id="scheduleWeekdays">Mo–Fr</button></div>
+              <p class="settings-note" id="scheduleFormNote"></p>
+              <div class="settings-actions"><button id="scheduleCancel">Verwerfen</button><button id="scheduleSave" class="primary">Speichern</button></div>
+            </div>
+            <p class="settings-note" id="scheduleNote">Änderungen werden direkt im DEEBOT gespeichert und zurückgelesen.</p>
           </section>
         </div>
         <div class="map" id="mapPanel"><svg id="map" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 85" aria-label="Interaktive DEEBOT-Karte">
@@ -236,7 +258,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
         </svg></div>
         <div class="info"><span id="status" role="status">Lade Karte …</span><span id="selection"></span></div>
       </ha-card>`;
-    this.$=Object.fromEntries(["title","count","refresh","select","draw","delete","discard","save","map","background","measure","zones","rooms","target","status","selection","boundariesTab","roomsTab","areaTab","editTools","readonlyNote","cleanTools","cleanDetail","clearTarget","clean","dock","run","stop","runIcon","runLabel","robotStatus","robotState","robotFeedback","details","settingsTab","settingsPanel","mapPanel","quietState","quietFields","quietStart","quietEnd","quietActions","quietToggle","quietDiscard","quietSave","quietNote","quietError","scheduleList"].map(id=>[id,this.shadowRoot.getElementById(id)]));
+    this.$=Object.fromEntries(["title","count","refresh","select","draw","delete","discard","save","map","background","measure","zones","rooms","target","status","selection","boundariesTab","roomsTab","areaTab","editTools","readonlyNote","cleanTools","cleanDetail","clearTarget","clean","dock","run","stop","runIcon","runLabel","robotStatus","robotState","robotFeedback","details","settingsTab","settingsPanel","mapPanel","quietState","quietFields","quietStart","quietEnd","quietActions","quietToggle","quietDiscard","quietSave","quietNote","quietError","scheduleList","scheduleCount","scheduleAdd","scheduleForm","scheduleFormTitle","scheduleTime","scheduleDays","scheduleEveryday","scheduleWeekdays","scheduleFormNote","scheduleCancel","scheduleSave","scheduleNote"].map(id=>[id,this.shadowRoot.getElementById(id)]));
     this.$.boundariesTab.onclick=()=>this.switchTab("boundaries");
     this.$.roomsTab.onclick=()=>this.switchTab("rooms");
     this.$.areaTab.onclick=()=>this.switchTab("area");
@@ -246,6 +268,17 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     this.$.quietDiscard.onclick=()=>{if(this.busy||!this.canEditSettings)return;this.resetQuietDraft();this.controls();};
     this.$.quietSave.onclick=()=>this.writeQuiet(false);
     this.$.quietToggle.onclick=()=>this.writeQuiet(true);
+    this.$.scheduleAdd.onclick=()=>this.openSchedule(null);
+    this.$.scheduleCancel.onclick=()=>{if(!this.busy){this.scheduleDraft=null;this.controls();}};
+    this.$.scheduleSave.onclick=()=>this.writeSchedule(this.scheduleDraft?.id?"update":"create");
+    this.$.scheduleTime.oninput=()=>{if(this.scheduleReady&&this.scheduleDraft){this.scheduleDraft.time=this.$.scheduleTime.value;this.controls();}};
+    this.$.scheduleEveryday.onclick=()=>this.setScheduleDays("1111111");
+    this.$.scheduleWeekdays.onclick=()=>this.setScheduleDays("0111110");
+    this.dayButtons=weekdayOrder.map(i=>{
+      const b=document.createElement("button");b.textContent=weekdayLabels[i];b.setAttribute("aria-label",["Sonntag","Montag","Dienstag","Mittwoch","Donnerstag","Freitag","Samstag"][i]);
+      b.onclick=()=>{if(!this.scheduleReady||!this.scheduleDraft)return;const mask=this.scheduleDraft.repeat.split("");mask[i]=mask[i]==="1"?"0":"1";this.setScheduleDays(mask.join(""));};
+      this.$.scheduleDays.append(b);return {i,b};
+    });
     this.$.clearTarget.onclick=()=>{this.area=null;this.roomSelected=null;this.drawZones();this.controls();};
     this.$.clean.onclick=()=>this.startClean();
     this.$.run.onclick=()=>this.robotAction(robotControls(this.vacuumState).primary);
@@ -253,7 +286,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     this.$.dock.onclick=()=>this.robotAction("return_to_base");
     this.$.details.onclick=()=>this.openDetails();
     this.$.refresh.onclick=()=>{
-      if(this.tab==="settings"){if(!this.quietDirty||confirm("Sperrzeit-Entwurf verwerfen und neu laden?"))this.loadSettings();}
+      if(this.tab==="settings"){if((!this.quietDirty&&!this.scheduleDraft)||confirm("Entwurf verwerfen und neu laden?"))this.loadSettings();}
       else if(!this.dirty||confirm("Lokale Änderungen verwerfen und neu laden?"))this.load();
     };
     this.$.select.onclick=()=>{if(!this.canEdit)return;this.mode="select";this.controls();this.message("Sperrfläche antippen und ziehen. Ecken zum Ändern der Größe ziehen.");};
@@ -292,7 +325,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     this.$.runIcon.setAttribute("icon",rc.primaryIcon);
     this.$.runLabel.textContent=rc.primaryLabel;
     this.$.run.title=rc.primaryLabel;
-    const startBlocked=this.busy||this.dirty||this.quietDirty||!!this.drag||this.startPending;
+    const startBlocked=this.busy||this.dirty||this.quietDirty||!!this.scheduleDraft||!!this.drag||this.startPending;
     this.$.details.hidden=!this.canControl||!this.segmentsEntity;
     this.$.details.disabled=startBlocked||this.robotPending||!this._hass?.states[this.segmentsEntity];
     this.$.run.disabled=!this.canControl||!this.vacuumEntity||this.robotPending||!rc.primary||(rc.primary==="start"&&startBlocked);
@@ -337,10 +370,50 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     this.$.quietNote.textContent=!this.canEditSettings?"Nur HA-Administratoren können die Sperrzeit ändern.":!this.docked?"Zum Ändern muss der DEEBOT angedockt sein.":"Die Sperrzeit wird im DEEBOT gespeichert. Ob sie manuelle Starts verhindert, wurde noch nicht geprüft.";
     this.$.quietError.hidden=!this.quietError;
     this.$.quietError.textContent=this.quietError||"";
+    this.scheduleControls();
+  }
+  scheduleControls(){
+    if(!this.$?.scheduleForm)return;
+    const draft=this.scheduleDraft, ready=this.scheduleReady;
+    this.$.scheduleCount.textContent=this.schedules?this.schedules.length+" / 10":"";
+    this.$.scheduleAdd.hidden=!this.canEditSettings||!this.scheduleRevision||!!draft;
+    this.$.scheduleAdd.disabled=!ready||(this.schedules?.length||0)>=10;
+    this.$.scheduleForm.hidden=!this.canEditSettings||!draft;
+    this.$.scheduleFormTitle.textContent=draft?.id?"Zeitplan bearbeiten":"Neuer Zeitplan";
+    this.$.scheduleTime.disabled=!ready||!draft;
+    this.$.scheduleEveryday.disabled=this.$.scheduleWeekdays.disabled=!ready||!draft;
+    this.$.scheduleCancel.disabled=this.busy;
+    this.$.scheduleSave.disabled=!ready||!this.scheduleDraftValid;
+    this.$.scheduleFormNote.textContent=draft?.id?"Gesamtreinigung · Aktivierungszustand bleibt unverändert.":"Gesamtreinigung · Wird zunächst deaktiviert gespeichert.";
+    for(const {i,b} of this.dayButtons||[]){
+      const selected=draft?.repeat[i]==="1";
+      b.classList.toggle("active",selected);b.setAttribute("aria-pressed",String(selected));b.disabled=!ready||!draft;
+    }
+    for(const {group,buttons,schedule} of this.scheduleRows||[]){
+      group.hidden=!this.canEditSettings||!schedule.editable;
+      for(const {button,op} of buttons)button.disabled=!ready||!!draft||(op==="toggle"&&!schedule.enabled&&schedule.repeat==="0000000");
+    }
+    this.$.scheduleNote.textContent=!this.canEditSettings?"Nur HA-Administratoren können Zeitpläne ändern.":!this.docked?"Zum Ändern muss der DEEBOT angedockt sein.":"Direkt im DEEBOT gespeichert. Neue Zeitpläne erst nach dem Speichern aktivieren.";
+  }
+  openSchedule(id){
+    if(!this.scheduleReady||this.scheduleDraft)return;
+    if(id===null){
+      if(this.schedules.length>=10)return;
+      this.scheduleDraft={id:null,time:"09:00",repeat:"1111111"};
+    }else{
+      const s=this.schedules.find(row=>row.id===id);
+      if(!s?.editable)return;
+      this.scheduleDraft={id:s.id,time:s.time,repeat:s.repeat};
+    }
+    this.$.scheduleTime.value=this.scheduleDraft.time;this.controls();
+  }
+  setScheduleDays(mask){
+    if(!this.scheduleReady||!this.scheduleDraft||!(/^[01]{7}$/.test(mask)))return;
+    this.scheduleDraft.repeat=mask;this.controls();
   }
   renderSettings(){
     if(!this.$?.scheduleList)return;
-    this.$.scheduleList.replaceChildren();
+    this.$.scheduleList.replaceChildren();this.scheduleRows=[];
     const note=text=>{const p=document.createElement("p");p.className="settings-note";p.textContent=text;return p;};
     if(!this.schedules){this.$.scheduleList.append(note(this.scheduleError||"Zeitpläne noch nicht geladen."));return;}
     if(!this.schedules.length){this.$.scheduleList.append(note("Keine Zeitpläne gespeichert."));return;}
@@ -348,19 +421,29 @@ class DeebotBoundaryEditorCard extends HTMLElement {
       const row=document.createElement("div");row.className="native-schedule";
       const time=document.createElement("strong");time.textContent=schedule.time+" Uhr";
       const status=document.createElement("span");status.className="enabled-state"+(schedule.enabled?" on":"");status.textContent=schedule.enabled?"Aktiviert":"Deaktiviert";
-      const repeat=schedule.repeat==="1111111"?"Täglich":schedule.repeat==="0000000"?"Keine Wiederholungstage gesetzt":"Tage-Maske: "+schedule.repeat+" (Zuordnung noch nicht geprüft)";
-      row.append(time,status,note(repeat+" · "+(schedule.mode==="auto"?"Gesamtreinigung":"Reinigungsart nicht bestätigt")));
+      row.append(time,status,note(repeatLabel(schedule.repeat)+" · "+(schedule.mode==="auto"?"Gesamtreinigung":"Reinigungsart nicht bestätigt")));
+      if(schedule.editable){
+        const group=document.createElement("div");group.className="schedule-row-actions";
+        const buttons=[["update","Bearbeiten"],["toggle",schedule.enabled?"Deaktivieren":"Aktivieren"],["delete","Löschen"]].map(([op,label])=>{
+          const button=document.createElement("button");button.textContent=label;
+          if(op==="delete")button.className="danger";
+          button.setAttribute("aria-label",label+" "+schedule.time+" Uhr");
+          button.onclick=()=>op==="update"?this.openSchedule(schedule.id):this.writeSchedule(op,schedule.id);
+          group.append(button);return {button,op};
+        });
+        row.append(group);this.scheduleRows.push({group,buttons,schedule});
+      }else row.append(note("Nur lesen · nicht unterstütztes Zeitplanformat"));
       this.$.scheduleList.append(row);
     }
   }
   async loadSettings(){
     if(!this.canRead||this.busy||this.tab!=="settings")return;
-    this.busy=true;this.epoch++;this.quiet=null;this.quietDraft=null;this.quietRevision=null;this.schedules=null;this.quietError=null;this.scheduleError=null;
+    this.busy=true;this.epoch++;this.quiet=null;this.quietDraft=null;this.quietRevision=null;this.schedules=null;this.scheduleRevision=null;this.scheduleDraft=null;this.quietError=null;this.scheduleError=null;
     this.resetQuietDraft();this.renderSettings();this.controls();this.message("Sperrzeiten und Zeitpläne werden gelesen …");
     try{
       const data=await this.ws("settings");this.applyPermissions(data);
       this.quiet=data.quiet||null;this.quietRevision=data.quiet_revision||null;this.quietError=data.quiet_error||null;
-      this.schedules=Array.isArray(data.schedules)?data.schedules:null;this.scheduleError=data.schedule_error||null;
+      this.schedules=Array.isArray(data.schedules)?data.schedules:null;this.scheduleRevision=data.schedule_revision||null;this.scheduleError=data.schedule_error||null;
       this.resetQuietDraft();this.renderSettings();
       this.message(this.quiet&&this.schedules?"Einstellungen direkt aus dem DEEBOT gelesen.":"Nicht alle Einstellungen konnten gelesen werden. Aktualisieren und prüfen.",this.quiet&&this.schedules?"ok":"error");
     }catch(e){this.handleAccessError(e);this.quietError=e.message||"Abruf fehlgeschlagen.";this.message(this.quietError,"error");}
@@ -381,12 +464,44 @@ class DeebotBoundaryEditorCard extends HTMLElement {
       this.quietError=e.message||"Schreibstatus unklar. Aktualisieren und prüfen.";this.message(this.quietError,"error");
     }finally{this.busy=false;this.controls();}
   }
+  async writeSchedule(op,id){
+    if(!this.scheduleReady)return;
+    const draft=this.scheduleDraft;
+    let data={revision:this.scheduleRevision,op}, text;
+    if(op==="create"||op==="update"){
+      if(!this.scheduleDraftValid||(op==="create")!==(!draft.id))return;
+      if(op==="create"&&this.schedules.length>=10)return;
+      if(op==="update"&&!this.schedules.find(s=>s.id===draft.id&&s.editable))return;
+      data={...data,time:draft.time,repeat:draft.repeat};
+      if(draft.id)data.schedule_id=draft.id;
+      text=(draft.id?"Zeitplan ändern: ":"Deaktivierten Zeitplan erstellen: ")+draft.time+" Uhr · "+repeatLabel(draft.repeat)+"?";
+    }else{
+      if(draft||!["toggle","delete"].includes(op))return;
+      const s=this.schedules.find(row=>row.id===id);
+      if(!s?.editable)return;
+      if(op==="toggle"&&!s.enabled&&s.repeat==="0000000")return;
+      data.schedule_id=id;
+      if(op==="toggle")data.enabled=!s.enabled;
+      text="Zeitplan "+s.time+" Uhr "+(op==="delete"?"löschen":s.enabled?"deaktivieren":"aktivieren")+"?";
+    }
+    if(!confirm(text+" Vorher wird eine Sicherung erstellt."))return;
+    this.busy=true;this.controls();this.message("Zeitplan wird im DEEBOT gespeichert und zurückgelesen …");
+    try{
+      const result=await this.ws("schedule_write",data);this.applyPermissions(result);
+      if(!Array.isArray(result.schedules)||!result.schedule_revision)throw Error("Zeitplanstatus unklar.");
+      this.schedules=result.schedules;this.scheduleRevision=result.schedule_revision;this.scheduleError=null;this.scheduleDraft=null;
+      this.renderSettings();this.message(result.warning||"Zeitplan gespeichert und vom DEEBOT bestätigt.","ok");
+    }catch(e){
+      this.handleAccessError(e);this.schedules=null;this.scheduleRevision=null;this.scheduleDraft=null;
+      this.scheduleError=e.message||"Schreibstatus unklar. Aktualisieren und prüfen.";this.renderSettings();this.message(this.scheduleError,"error");
+    }finally{this.busy=false;this.controls();}
+  }
   roomLabel(id){
     const name=this.roomsData?.room_names?.[id];
     return name?name+" (Raum "+id+")":"Raum "+id;
   }
   openDetails(){
-    if(!this.canControl||!this.segmentsEntity||!this._hass?.states[this.segmentsEntity]||this.busy||this.dirty||this.quietDirty||this.drag||this.startPending||this.robotPending)return;
+    if(!this.canControl||!this.segmentsEntity||!this._hass?.states[this.segmentsEntity]||this.busy||this.dirty||this.quietDirty||!!this.scheduleDraft||this.drag||this.startPending||this.robotPending)return;
     this.dispatchEvent(new CustomEvent("hass-more-info",{detail:{entityId:this.segmentsEntity},bubbles:true,composed:true}));
   }
   async switchTab(tab){
@@ -394,6 +509,8 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     if(this.dirty){this.message("Sperrflächen zuerst speichern oder verwerfen.","error");return;}
     if(this.quietDirty&&!confirm("Sperrzeit-Entwurf verwerfen?"))return;
     if(this.quietDirty)this.resetQuietDraft();
+    if(this.scheduleDraft&&!confirm("Zeitplan-Entwurf verwerfen?"))return;
+    this.scheduleDraft=null;
     this.tab=tab;this.mode="select";this.selected=null;this.area=null;this.roomSelected=null;
     this.drawZones();this.controls();
     if(tab==="settings"){await this.loadSettings();return;}
@@ -441,7 +558,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     if(!this.canControl||!this.vacuumEntity||this.robotPending||!service)return;
     const state=this.vacuumState,rc=robotControls(state);
     if(service==="start"){
-      if(rc.primary!=="start"||this.busy||this.dirty||this.quietDirty||this.drag||this.startPending)return;
+      if(rc.primary!=="start"||this.busy||this.dirty||this.quietDirty||!!this.scheduleDraft||this.drag||this.startPending)return;
       const question=state==="paused"?"Reinigung über Home Assistant fortsetzen? Bei diesem DEEBOT könnte der native Startbefehl stattdessen eine Gesamtreinigung starten.":"Gesamtreinigung starten? Eine ausgewählte Raum- oder Rechteckfläche bleibt hierbei unberücksichtigt.";
       if(!confirm(question))return;
     }else if(service==="pause"){
@@ -477,7 +594,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     this.segmentsEntity=data.segments_entity||null;
     if(!this.canEdit){this.rows=clone(this.original);this.selected=null;this.mode="select";}
     if(!this.canControl){this.area=null;if(this.tab==="area")this.tab="boundaries";}
-    if(!this.canEditSettings&&this.quietDirty)this.resetQuietDraft();
+    if(!this.canEditSettings){if(this.quietDirty)this.resetQuietDraft();this.scheduleDraft=null;}
     if(!this.canRead)throw Error("Keine Leseberechtigung oder veraltete Integration. Bitte aktualisieren.");
   }
   handleAccessError(e){
@@ -486,7 +603,7 @@ class DeebotBoundaryEditorCard extends HTMLElement {
     this.valid=false;this.rows=[];this.original=[];this.roomsData=null;this.area=null;
     this.selected=null;this.roomSelected=null;this.mode="select";this.revision=null;
     this.imageEntity=null;this.vacuumEntity=null;this.segmentsEntity=null;
-    this.quiet=null;this.quietDraft=null;this.quietRevision=null;this.schedules=null;this.quietError=null;this.scheduleError=null;
+    this.quiet=null;this.quietDraft=null;this.quietRevision=null;this.schedules=null;this.scheduleRevision=null;this.scheduleDraft=null;this.quietError=null;this.scheduleError=null;
     this.renderSettings();
     if(this.blob){URL.revokeObjectURL(this.blob);this.blob=null;}
     if(this.$){this.$.background.removeAttribute("href");this.drawZones();}

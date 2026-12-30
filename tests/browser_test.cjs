@@ -13,7 +13,7 @@ const path=require("node:path");
     await page.evaluate(()=>{
       const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 130"><rect x="5" y="5" width="90" height="120" fill="#b8dafa"/><g class="w"><path class="v" fill="#e33" d="M20 20 L20 40 L44 40 L44 20 Z"/></g></svg>';
       window.calls=[];window.permissions={read:true,control:true,edit_boundaries:true,edit_settings:true};
-      window.quietMock={start:"21:30",end:"06:15",enabled:true};window.quietRevision="q1";
+      window.quietMock={start:"21:30",end:"06:15",enabled:true};window.quietRevision="q1";window.scheduleRevision="s1";window.scheduleMock=[{id:"synthetic-a",time:"09:07",enabled:true,repeat:"1111111",mode:"auto",editable:true}];
       window.hassMock={states:{'vacuum.test':{state:"docked"},'image.test':{state:"first"}},
         callWS:async d=>{
           window.calls.push(d);
@@ -21,7 +21,14 @@ const path=require("node:path");
           if(d.type.endsWith("/rooms"))return {map_id:"10",revision:"test-sa",rooms:{"0":[250,-250,4500,-250,4500,-3000,250,-3000,250,-250],"1":[250,-3200,4500,-3200,4500,-6000,250,-6000,250,-3200]},permissions:window.permissions};
           if(d.type.endsWith("/map"))return {svg,permissions:window.permissions};
           if(d.type.endsWith("/clean"))return {verified:true,warning:null,permissions:window.permissions};
-          if(d.type.endsWith("/settings"))return {quiet:quietMock,quiet_revision:quietRevision,schedules:[{time:"09:07",enabled:true,repeat:"1111111",mode:"auto"}],permissions};
+          if(d.type.endsWith("/settings"))return {quiet:quietMock,quiet_revision:quietRevision,schedules:scheduleMock,schedule_revision:scheduleRevision,permissions};
+          if(d.type.endsWith("/schedule_write")){
+            if(d.op==="create")scheduleMock=[...scheduleMock,{id:"synthetic-b",time:d.time,repeat:d.repeat,enabled:false,mode:"auto",editable:true}];
+            if(d.op==="update")scheduleMock=scheduleMock.map(s=>s.id===d.schedule_id?{...s,time:d.time,repeat:d.repeat}:s);
+            if(d.op==="toggle")scheduleMock=scheduleMock.map(s=>s.id===d.schedule_id?{...s,enabled:d.enabled}:s);
+            if(d.op==="delete")scheduleMock=scheduleMock.filter(s=>s.id!==d.schedule_id);
+            return {schedules:scheduleMock,schedule_revision:scheduleRevision="s"+calls.length,permissions};
+          }
           if(d.type.endsWith("/quiet_save")){quietMock={...quietMock,start:d.start,end:d.end};return {quiet:quietMock,quiet_revision:quietRevision="q2",permissions};}
           if(d.type.endsWith("/quiet_toggle")){quietMock={...quietMock,enabled:d.enabled};return {quiet:quietMock,quiet_revision:quietRevision="q3",permissions};}
           throw Error("Unexpected call: "+d.type);
@@ -87,6 +94,17 @@ const path=require("node:path");
     assert.deepEqual(await page.evaluate(()=>calls.find(x=>x.type?.endsWith("/quiet_save"))),{type:"deebot_boundary_editor/quiet_save",revision:"q1",start:"21:30",end:"07:20"});
     page.once("dialog",d=>d.accept());await button("quietToggle").click();await page.waitForFunction(()=>!card.busy);
     assert.equal(await button("quietState").textContent(),"Deaktiviert");
+    await button("scheduleAdd").click();assert(await button("scheduleForm").isVisible());
+    await button("scheduleTime").fill("10:30");await button("scheduleWeekdays").click();
+    page.once("dialog",d=>d.accept());await button("scheduleSave").click();await page.waitForFunction(()=>!card.busy);
+    assert.match(await button("scheduleList").textContent(),/10:30 Uhr.*Montag–Freitag/);
+    const action=label=>page.getByRole("button",{name:label,exact:true});
+    await action("Bearbeiten 10:30 Uhr").click();await button("scheduleTime").fill("10:31");
+    page.once("dialog",d=>d.accept());await button("scheduleSave").click();await page.waitForFunction(()=>!card.busy);
+    page.once("dialog",d=>d.accept());await action("Aktivieren 10:31 Uhr").click();await page.waitForFunction(()=>!card.busy);
+    page.once("dialog",d=>d.accept());await action("Deaktivieren 10:31 Uhr").click();await page.waitForFunction(()=>!card.busy);
+    page.once("dialog",d=>d.accept());await action("Löschen 10:31 Uhr").click();await page.waitForFunction(()=>!card.busy);
+    assert.equal(await page.evaluate(()=>card.schedules.length),1);
     await button("boundariesTab").click();
     // Reload as an ordinary user: the map remains available without editor controls.
     await page.evaluate(()=>{window.permissions={read:true,control:true,edit_boundaries:false,edit_settings:false};card.startPending=false;card.robotPending=false;});
@@ -98,7 +116,7 @@ const path=require("node:path");
     await button("roomsTab").click();await page.waitForFunction(()=>card.roomsData&&!card.busy);
     assert.equal(await page.locator("deebot-boundary-editor-card [data-room]").count(),2);
     await button("settingsTab").click();await page.waitForFunction(()=>card.quiet&&!card.busy);
-    assert(await button("quietActions").isHidden());assert(await button("quietStart").isDisabled());
+    assert(await button("quietActions").isHidden());assert(await button("quietStart").isDisabled());assert(await button("scheduleAdd").isHidden());
     await button("roomsTab").click();await page.waitForFunction(()=>card.roomsData&&!card.busy);
     // Now read-only: the map and rooms are visible, but no cleaning controls.
     await page.evaluate(()=>{window.permissions={read:true,control:false,edit_boundaries:false,edit_settings:false};});
